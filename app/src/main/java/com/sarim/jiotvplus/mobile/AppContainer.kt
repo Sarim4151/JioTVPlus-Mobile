@@ -18,7 +18,10 @@ import com.sarim.jiotvplus.mobile.feature.epg.EpgRepository
 import com.sarim.jiotvplus.mobile.feature.favourites.DefaultFavouritesRepository
 import com.sarim.jiotvplus.mobile.feature.favourites.FavouritesRepository
 import com.sarim.jiotvplus.mobile.feature.player.DefaultPlaybackRepository
+import com.sarim.jiotvplus.mobile.feature.player.Media3PlayerAdapter
 import com.sarim.jiotvplus.mobile.feature.player.PlaybackRepository
+import com.sarim.jiotvplus.mobile.feature.player.PlaybackUrlPolicy
+import com.sarim.jiotvplus.mobile.feature.player.PlayerAdapterFactory
 import com.sarim.jiotvplus.mobile.feature.search.DefaultSearchRepository
 import com.sarim.jiotvplus.mobile.feature.search.SearchRepository
 import com.sarim.jiotvplus.mobile.feature.settings.DefaultSettingsRepository
@@ -31,7 +34,9 @@ import com.sarim.jiotvplus.mobile.feature.settings.SettingsRepository
 class AppContainer(
     val apiTransport: ApiTransport,
     val tokenStore: TokenStore,
-    val preferencesStore: PreferencesStore
+    val preferencesStore: PreferencesStore,
+    val playbackUrlPolicy: PlaybackUrlPolicy = PlaybackUrlPolicy.FAIL_CLOSED,
+    val playerAdapterFactory: PlayerAdapterFactory? = null
 ) {
     val settingsRepository: SettingsRepository = DefaultSettingsRepository(preferencesStore)
     val favouritesRepository: FavouritesRepository = DefaultFavouritesRepository(preferencesStore)
@@ -59,10 +64,20 @@ class StreamMobileApplication : Application() {
         val tokenStore: TokenStore = runCatching { EncryptedTokenStore(this) }
             .getOrElse { InMemoryTokenStore() }
         val prefsStore: PreferencesStore = SharedPrefsPreferencesStore(this)
+        val urlPolicy = PlaybackUrlPolicy.FAIL_CLOSED
         container = AppContainer(
             apiTransport = UnconfiguredApiTransport(),
             tokenStore = tokenStore,
-            preferencesStore = prefsStore
+            preferencesStore = prefsStore,
+            playbackUrlPolicy = urlPolicy,
+            playerAdapterFactory = PlayerAdapterFactory { stateMachine, wifiOnly ->
+                Media3PlayerAdapter(
+                    context = this,
+                    stateMachine = stateMachine,
+                    wifiOnlyHighQuality = wifiOnly,
+                    urlPolicy = urlPolicy
+                )
+            }
         )
     }
 }

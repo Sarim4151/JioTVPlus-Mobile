@@ -4,6 +4,3 @@
 local.properties
 **/build/
 .DS_Store
-.cxx/
-.externalNativeBuild/
-app/src/main/jniLibs/**/*.so

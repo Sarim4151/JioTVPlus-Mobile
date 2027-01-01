@@ -12,9 +12,13 @@ import com.sarim.jiotvplus.mobile.feature.catalogue.CatalogueResult
 import com.sarim.jiotvplus.mobile.feature.catalogue.ChannelSummary
 import com.sarim.jiotvplus.mobile.feature.catalogue.HomeCatalogue
 import com.sarim.jiotvplus.mobile.feature.catalogue.ProgrammeGuide
+import com.sarim.jiotvplus.mobile.feature.player.PlaybackTrackKind
+import com.sarim.jiotvplus.mobile.feature.player.PlayerAdapter
 import com.sarim.jiotvplus.mobile.feature.player.PlayerState
 import com.sarim.jiotvplus.mobile.feature.player.PlayerStateMachine
+import com.sarim.jiotvplus.mobile.feature.player.TrackOption
 import com.sarim.jiotvplus.mobile.feature.search.SearchFilter
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,11 +48,16 @@ data class MainUiState(
     val authState: AuthState = AuthState.SignedOut,
     val authMessage: String? = null,
     val activePlayerChannel: ChannelSummary? = null,
-    val playerState: PlayerState = PlayerState.Idle
+    val playerState: PlayerState = PlayerState.Idle,
+    val isPlayerConnected: Boolean = false,
+    val audioTracks: List<TrackOption> = emptyList(),
+    val subtitleTracks: List<TrackOption> = emptyList()
 )
 
 class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val playerMachine = PlayerStateMachine()
+    private var activeAdapter: PlayerAdapter? = null
+    private var adapterObserverJob: Job? = null
     private val _uiState = MutableStateFlow(
         MainUiState(
             settings = container.settingsRepository.settings.value,
@@ -257,18 +266,61 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun currentPlayerAdapter(): PlayerAdapter? = activeAdapter
+
     fun openPlayer(channel: ChannelSummary) {
-        _uiState.update { it.copy(activePlayerChannel = channel) }
+        releasePlayerAdapter()
+        _uiState.update {
+            it.copy(
+                activePlayerChannel = channel,
+                isPlayerConnected = false,
+                audioTracks = emptyList(),
+                subtitleTracks = emptyList()
+            )
+        }
         playerMachine.beginAuthorization()
         viewModelScope.launch {
             val result = container.playbackRepository.authorize(channel.id)
             playerMachine.onAuthorizationResult(result)
+            // Never attach or start ExoPlayer for denied, DRM-protected, or unverified demo streams.
         }
     }
 
+    fun togglePlayPause() {
+        val adapter = activeAdapter ?: return
+        if (!_uiState.value.isPlayerConnected) return
+        adapter.togglePlayPause()
+    }
+
+    fun selectTrack(kind: PlaybackTrackKind, trackId: String) {
+        val adapter = activeAdapter ?: return
+        if (!_uiState.value.isPlayerConnected) return
+        adapter.selectTrack(kind, trackId)
+    }
+
     fun closePlayer() {
+        releasePlayerAdapter()
         playerMachine.reset()
-        _uiState.update { it.copy(activePlayerChannel = null) }
+        _uiState.update {
+            it.copy(
+                activePlayerChannel = null,
+                isPlayerConnected = false,
+                audioTracks = emptyList(),
+                subtitleTracks = emptyList()
+            )
+        }
+    }
+
+    private fun releasePlayerAdapter() {
+        adapterObserverJob?.cancel()
+        adapterObserverJob = null
+        activeAdapter?.release()
+        activeAdapter = null
+    }
+
+    override fun onCleared() {
+        releasePlayerAdapter()
+        super.onCleared()
     }
 
     private fun mapCatalogueError(result: CatalogueResult<*>): LoadState.Error = when (result) {

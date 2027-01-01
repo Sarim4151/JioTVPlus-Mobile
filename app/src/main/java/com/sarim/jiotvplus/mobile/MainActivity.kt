@@ -165,6 +165,12 @@ private fun StreamMobileRoot(viewModel: MainViewModel) {
             PlayerScreen(
                 channel = channel,
                 playerState = state.playerState,
+                playerAdapter = viewModel.currentPlayerAdapter(),
+                isPlayerConnected = state.isPlayerConnected,
+                audioTracks = state.audioTracks,
+                subtitleTracks = state.subtitleTracks,
+                onTogglePlayPause = viewModel::togglePlayPause,
+                onSelectTrack = viewModel::selectTrack,
                 onRetry = { viewModel.openPlayer(channel) },
                 onClose = viewModel::closePlayer
             )
