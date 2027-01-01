@@ -22,6 +22,11 @@ jobs:
           java-version: "17"
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # "tools" is a retired SDK package and causes setup-android to fail
+          # on current command-line tools. Install only the supported package.
+          packages: platform-tools
+          accept-android-sdk-licenses: true
       - name: Install Android platform, build tools and NDK
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
       - name: Set up Rust
