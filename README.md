@@ -26,7 +26,7 @@ Requirements: JDK 17, Android SDK, Android SDK Platform 35, Android Build Tools 
 Android-only debug build:
 
 ```bash
-./gradlew :app:assembleDebug
+gradle :app:assembleDebug
 ```
 
 Build with the Rust native library (arm64-v8a):
