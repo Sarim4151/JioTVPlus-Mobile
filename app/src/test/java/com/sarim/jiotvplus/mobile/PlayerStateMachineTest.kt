@@ -1,7 +1,9 @@
 package com.sarim.jiotvplus.mobile
 
+import androidx.media3.common.PlaybackException
 import com.sarim.jiotvplus.mobile.core.network.UnconfiguredApiTransport
 import com.sarim.jiotvplus.mobile.feature.player.DefaultPlaybackRepository
+import com.sarim.jiotvplus.mobile.feature.player.Media3PlayerAdapter
 import com.sarim.jiotvplus.mobile.feature.player.MediaKind
 import com.sarim.jiotvplus.mobile.feature.player.PlaybackAuthorization
 import com.sarim.jiotvplus.mobile.feature.player.PlaybackAuthorizationResult
@@ -52,5 +54,29 @@ class PlayerStateMachineTest {
         assertEquals(PlayerState.Playing, machine.state.value)
         machine.reset()
         assertEquals(PlayerState.Idle, machine.state.value)
+    }
+
+    @Test
+    fun mapPlaybackException_mapsNetworkDecoderDrmAndFormatErrors() {
+        assertEquals(
+            PlayerFailure.NETWORK,
+            Media3PlayerAdapter.mapPlaybackException(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+        )
+        assertEquals(
+            PlayerFailure.DECODER,
+            Media3PlayerAdapter.mapPlaybackException(PlaybackException.ERROR_CODE_DECODING_FAILED)
+        )
+        assertEquals(
+            PlayerFailure.DRM,
+            Media3PlayerAdapter.mapPlaybackException(PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED)
+        )
+        assertEquals(
+            PlayerFailure.UNSUPPORTED_FORMAT,
+            Media3PlayerAdapter.mapPlaybackException(PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED)
+        )
+        assertEquals(
+            PlayerFailure.UNKNOWN,
+            Media3PlayerAdapter.mapPlaybackException(PlaybackException.ERROR_CODE_UNSPECIFIED)
+        )
     }
 }

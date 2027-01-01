@@ -23,6 +23,7 @@ An unofficial, phone-first Android reconstruction and modernization project base
 - `docs/base-apk-audit.md` — consolidated original APK identity, static findings, confidence limits and exhaustive-audit checklist.
 - `docs/JIOTVPLUS_COMPLETE_APK_ANALYSIS.txt` — complete JADX + apktool static analysis report for the supplied APK.
 - `docs/evidence-reconciliation.md` — reconciled findings across all static docs, repackaging indicators, contradictions, and safe independent scope.
+- `docs/implementation-status.md` — living status ledger (CI-verified, mocked, blocked, remaining work).
 - `docs/authentication-flow.md` — OTP, token exchange, session and App Check evidence.
 - `docs/catalogue-and-epg-flow.md` — catalogue, search, guide and Remote Config evidence.
 - `docs/playback-flow.md` — playback request, Media3 player and DRM evidence boundaries.
