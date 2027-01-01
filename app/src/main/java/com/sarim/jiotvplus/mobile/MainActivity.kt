@@ -92,8 +92,7 @@ private fun HomeContent() {
             Column {
                 Text("YOUR NEXT WATCH", color = Accent, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
-                Text("Stories worth
-staying in for.", fontSize = 29.sp, lineHeight = 33.sp, fontWeight = FontWeight.Bold)
+                Text("Stories worth\nstaying in for.", fontSize = 29.sp, lineHeight = 33.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(14.dp))
                 Button(onClick = {}, colors = ButtonDefaults.buttonColors(containerColor = Accent), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)) {
                     Text("Explore", color = Color(0xFF10140A), fontWeight = FontWeight.Bold)
