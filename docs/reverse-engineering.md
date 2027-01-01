@@ -90,3 +90,14 @@ Confirmed call references:
 Implementation consequence: the original app has an application-startup remote-config path and an Activity-level Media3 lifecycle path. Our reconstruction should keep remote configuration optional and lifecycle-safe, but must not assume access to the original private services. The app's player should pause/resume according to Android lifecycle and audio-focus policy, not simply mirror the original calls.
 
 Still not established: the concrete auth/OTP network call path, refresh-token request path, catalogue/EPG request path, playback-request path, DRM licence exchange, and whether the original backend accepts this phone app's device identity. Those require deeper method-level analysis and, where necessary, authorised runtime evidence.
+## Model field inventory (2027-01-01)
+
+Field tables were read from DEX class-data/field-id tables. The following names are confirmed model fields, not proof that all fields are populated in every session:
+
+- `VerifyOtpRequest`: identifier, OTP, device-info, remember-user, and upgrade-auth fields. `VerifyOtpResponse` includes session attributes and fields named `jToken`, `lbCookie`, `ssoLevel`, and `ssoToken`. Treat these as credentials/session material; never log, copy into this repository, or expose real values.
+- `SsoRefreshRequest` contains device information; `SsoTokenRefreshResponse` has fields named `authToken`, `ssoToken`, `lbCookie`, and `ssoLevel`. This supports the existence of a refresh data model, but not a verified refresh endpoint or flow.
+- `PlaybackRequest` has fields for bitrate profile, HEVC/4K capability flags, manufacturer, model, OS version, and serial number. `PlaybackResponse` contains a nested data model and response/playback codes. Device identity is therefore part of the declared request schema; do not spoof identifiers or bypass device checks.
+- `Channel` includes premium/open-to-non-Jio flags, restrictions, provider metadata, playback type, pause state/message, and current/next programme metadata. These fields are consistent with service-side entitlement and availability distinctions; preserve them rather than treating all channels as freely playable.
+- `AppBuildConfig` and `EnvironmentConfig` expose getters for auth, config, token-service, user-service, parental-OTP, recommendation, and legacy API base categories, as well as API-version, platform-header, feature-code, and dynamic-base settings. Actual values are intentionally not copied into this public document.
+
+These findings make auth, device identity, channel entitlement, and playback separate integration concerns. The clean-room app must not manufacture credentials, ignore premium/restriction flags, or bypass service-side device or DRM decisions. Only use official account flows and responses actually issued to the user.
