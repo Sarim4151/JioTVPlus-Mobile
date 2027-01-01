@@ -1,0 +1,239 @@
+package com.sarim.jiotvplus.mobile
+
+import com.sarim.jiotvplus.mobile.core.network.UnconfiguredApiTransport
+import com.sarim.jiotvplus.mobile.core.storage.InMemoryPreferencesStore
+import com.sarim.jiotvplus.mobile.core.storage.InMemoryTokenStore
+import com.sarim.jiotvplus.mobile.feature.catalogue.ChannelSummary
+import com.sarim.jiotvplus.mobile.feature.catalogue.ContentAccess
+import com.sarim.jiotvplus.mobile.feature.player.AuthorizedStreamResolver
+import com.sarim.jiotvplus.mobile.feature.player.MediaKind
+import com.sarim.jiotvplus.mobile.feature.player.PlaybackAuthorization
+import com.sarim.jiotvplus.mobile.feature.player.PlaybackAuthorizationResult
+import com.sarim.jiotvplus.mobile.feature.player.PlaybackRepository
+import com.sarim.jiotvplus.mobile.feature.player.PlaybackTrackKind
+import com.sarim.jiotvplus.mobile.feature.player.PlaybackUrlPolicy
+import com.sarim.jiotvplus.mobile.feature.player.PlayerAdapter
+import com.sarim.jiotvplus.mobile.feature.player.PlayerAdapterFactory
+import com.sarim.jiotvplus.mobile.feature.player.PlayerFailure
+import com.sarim.jiotvplus.mobile.feature.player.PlayerState
+import com.sarim.jiotvplus.mobile.feature.player.TrackOption
+import com.sarim.jiotvplus.mobile.feature.player.VerifiedClearStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlayerIntegrationTest {
+
+    private val testDispatcher = StandardTestDispatcher()
+    private val sampleChannel = ChannelSummary(
+        id = "ch-1",
+        name = "Test Channel",
+        logoUrl = null,
+        category = "News",
+        access = ContentAccess.FREE,
+        isAvailable = true,
+        unavailableMessage = null,
+        currentProgramme = null,
+        nextProgramme = null
+    )
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun failClosedDefaults_neverCreateOrPrepareAdapter() = runTest {
+        var factoryCalls = 0
+        val container = AppContainer(
+            apiTransport = UnconfiguredApiTransport(),
+            tokenStore = InMemoryTokenStore(),
+            preferencesStore = InMemoryPreferencesStore(),
+            playbackUrlPolicy = PlaybackUrlPolicy.FAIL_CLOSED,
+            authorizedStreamResolver = AuthorizedStreamResolver.FAIL_CLOSED,
+            playerAdapterFactory = PlayerAdapterFactory { _, _ ->
+                factoryCalls++
+                StubAdapter()
+            }
+        )
+        val vm = MainViewModel(container)
+        advanceUntilIdle()
+
+        vm.openPlayer(sampleChannel)
+        advanceUntilIdle()
+
+        assertEquals(0, factoryCalls)
+        assertNull(vm.currentPlayerAdapter())
+        assertFalse(vm.uiState.value.isPlayerConnected)
+        assertTrue(vm.uiState.value.playerState is PlayerState.Failed)
+    }
+
+    @Test
+    fun drmOrDisallowedUrl_neverCreateAdapterAndFailClosed() = runTest {
+        var factoryCalls = 0
+        val drmRepo = object : PlaybackRepository {
+            override suspend fun authorize(contentId: String) = PlaybackAuthorizationResult.Authorized(
+                PlaybackAuthorization(contentId, MediaKind.DASH, requiresDrm = true, expiresAtEpochMillis = null)
+            )
+        }
+        val clearRepo = object : PlaybackRepository {
+            override suspend fun authorize(contentId: String) = PlaybackAuthorizationResult.Authorized(
+                PlaybackAuthorization(contentId, MediaKind.HLS, requiresDrm = false, expiresAtEpochMillis = null)
+            )
+        }
+        val vmDrm = MainViewModel(
+            AppContainer(
+                apiTransport = UnconfiguredApiTransport(),
+                tokenStore = InMemoryTokenStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                playbackUrlPolicy = PlaybackUrlPolicy(setOf("streams.example.test")),
+                authorizedStreamResolver = AuthorizedStreamResolver {
+                    VerifiedClearStream("https://streams.example.test/live.mpd", MediaKind.DASH)
+                },
+                playerAdapterFactory = PlayerAdapterFactory { _, _ ->
+                    factoryCalls++
+                    StubAdapter()
+                },
+                playbackRepository = drmRepo
+            )
+        )
+        advanceUntilIdle()
+        vmDrm.openPlayer(sampleChannel)
+        advanceUntilIdle()
+        assertEquals(0, factoryCalls)
+        assertEquals(PlayerState.Failed(PlayerFailure.DRM), vmDrm.uiState.value.playerState)
+
+        val vmBadHost = MainViewModel(
+            AppContainer(
+                apiTransport = UnconfiguredApiTransport(),
+                tokenStore = InMemoryTokenStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                playbackUrlPolicy = PlaybackUrlPolicy(setOf("streams.example.test")),
+                authorizedStreamResolver = AuthorizedStreamResolver {
+                    VerifiedClearStream("https://evil.example.test/live.m3u8", MediaKind.HLS)
+                },
+                playerAdapterFactory = PlayerAdapterFactory { _, _ ->
+                    factoryCalls++
+                    StubAdapter()
+                },
+                playbackRepository = clearRepo
+            )
+        )
+        advanceUntilIdle()
+        vmBadHost.openPlayer(sampleChannel)
+        advanceUntilIdle()
+        assertEquals(0, factoryCalls)
+        assertEquals(PlayerState.Failed(PlayerFailure.UNSUPPORTED_FORMAT), vmBadHost.uiState.value.playerState)
+    }
+
+    @Test
+    fun authorizedClearStream_wiresFactoryObservesReadinessTracksAndCleansUp() = runTest {
+        val adapter = StubAdapter()
+        val clearRepo = object : PlaybackRepository {
+            override suspend fun authorize(contentId: String) = PlaybackAuthorizationResult.Authorized(
+                PlaybackAuthorization(contentId, MediaKind.HLS, requiresDrm = false, expiresAtEpochMillis = null)
+            )
+        }
+        val vm = MainViewModel(
+            AppContainer(
+                apiTransport = UnconfiguredApiTransport(),
+                tokenStore = InMemoryTokenStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                playbackUrlPolicy = PlaybackUrlPolicy(setOf("streams.example.test")),
+                authorizedStreamResolver = AuthorizedStreamResolver {
+                    VerifiedClearStream("https://streams.example.test/live.m3u8", MediaKind.HLS)
+                },
+                playerAdapterFactory = PlayerAdapterFactory { _, _ -> adapter },
+                playbackRepository = clearRepo
+            )
+        )
+        advanceUntilIdle()
+
+        vm.openPlayer(sampleChannel)
+        advanceUntilIdle()
+
+        assertNotNull(vm.currentPlayerAdapter())
+        assertEquals("https://streams.example.test/live.m3u8", adapter.preparedUrl)
+        // Must remain disconnected until the adapter actually reports readiness.
+        assertFalse(vm.uiState.value.isPlayerConnected)
+
+        adapter.emitReady(
+            audio = listOf(TrackOption("1:0:0", "ENG", "en", true)),
+            subtitles = listOf(TrackOption("3:0:0", "CC", "en", false))
+        )
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.isPlayerConnected)
+        assertEquals(1, vm.uiState.value.audioTracks.size)
+        assertEquals(1, vm.uiState.value.subtitleTracks.size)
+
+        vm.selectTrack(PlaybackTrackKind.AUDIO, "1:0:0")
+        assertEquals("1:0:0", adapter.lastTrackId)
+
+        vm.closePlayer()
+        advanceUntilIdle()
+
+        assertNull(vm.currentPlayerAdapter())
+        assertEquals(1, adapter.releaseCount)
+        assertFalse(vm.uiState.value.isPlayerConnected)
+        assertTrue(vm.uiState.value.audioTracks.isEmpty())
+        assertTrue(vm.uiState.value.subtitleTracks.isEmpty())
+        assertEquals(PlayerState.Idle, vm.uiState.value.playerState)
+    }
+
+    private class StubAdapter : PlayerAdapter {
+        private val _audio = MutableStateFlow<List<TrackOption>>(emptyList())
+        override val audioTracks: StateFlow<List<TrackOption>> = _audio
+        private val _subs = MutableStateFlow<List<TrackOption>>(emptyList())
+        override val subtitleTracks: StateFlow<List<TrackOption>> = _subs
+        private val _connected = MutableStateFlow(false)
+        override val isConnected: StateFlow<Boolean> = _connected
+
+        var preparedUrl: String? = null
+        var lastTrackId: String? = null
+        var releaseCount = 0
+
+        override fun prepare(url: String, mediaKind: MediaKind) {
+            preparedUrl = url
+        }
+
+        fun emitReady(audio: List<TrackOption>, subtitles: List<TrackOption>) {
+            _audio.value = audio
+            _subs.value = subtitles
+            _connected.value = true
+        }
+
+        override fun togglePlayPause() = Unit
+
+        override fun selectTrack(kind: PlaybackTrackKind, trackId: String) {
+            if (_connected.value) lastTrackId = trackId
+        }
+
+        override fun release() {
+            releaseCount++
+            _connected.value = false
+            _audio.value = emptyList()
+            _subs.value = emptyList()
+        }
+    }
+}

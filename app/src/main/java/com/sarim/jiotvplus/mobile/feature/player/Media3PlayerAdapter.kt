@@ -13,10 +13,9 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -24,14 +23,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * AndroidX Media3 implementation of [PlayerAdapter] for explicitly authorized,
  * non-DRM streams.
  *
- * Security invariants:
- * - Validates every stream URL with [PlaybackUrlPolicy] (fail-closed by default).
- * - Disables cross-protocol redirects and re-validates every opened URI.
+ * Security & honesty invariants:
+ * - Validates initial URL and EVERY redirect hop (including HTTPS-to-HTTPS
+ *   cross-host redirects) using [PlaybackUrlPolicy] and [PlaybackRedirectValidator].
+ * - Sets [isConnected] to true ONLY when ExoPlayer reports [Player.STATE_READY].
  * - Never bypasses Widevine DRM, App Check, or entitlement checks.
  */
 @OptIn(UnstableApi::class)
@@ -39,7 +42,8 @@ class Media3PlayerAdapter(
     context: Context,
     private val stateMachine: PlayerStateMachine,
     private val wifiOnlyHighQuality: Boolean = true,
-    private val urlPolicy: PlaybackUrlPolicy = PlaybackUrlPolicy.FAIL_CLOSED
+    private val urlPolicy: PlaybackUrlPolicy = PlaybackUrlPolicy.FAIL_CLOSED,
+    private val redirectValidator: PlaybackRedirectValidator = PlaybackRedirectValidator(urlPolicy)
 ) : PlayerAdapter {
     private val appContext = context.applicationContext
     private val trackSelector = DefaultTrackSelector(appContext)
@@ -54,10 +58,9 @@ class Media3PlayerAdapter(
     private val _isConnected = MutableStateFlow(false)
     override val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
-    private val httpFactory: DataSource.Factory = PolicyEnforcingDataSourceFactory(
-        delegate = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(false),
-        urlPolicy = urlPolicy
-    )
+    private val httpFactory: DataSource.Factory = DataSource.Factory {
+        RedirectValidatingHttpDataSource(urlPolicy, redirectValidator)
+    }
 
     val player: ExoPlayer = ExoPlayer.Builder(appContext)
         .setTrackSelector(trackSelector)
@@ -69,16 +72,26 @@ class Media3PlayerAdapter(
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (released) return
                     when (playbackState) {
-                        Player.STATE_IDLE -> Unit
-                        Player.STATE_BUFFERING -> stateMachine.onBuffering()
-                        Player.STATE_READY -> if (playWhenReady) stateMachine.onPlaying() else stateMachine.onPaused()
-                        Player.STATE_ENDED -> stateMachine.onEnded()
+                        Player.STATE_IDLE -> {
+                            _isConnected.value = false
+                        }
+                        Player.STATE_BUFFERING -> {
+                            stateMachine.onBuffering()
+                        }
+                        Player.STATE_READY -> {
+                            _isConnected.value = true
+                            if (playWhenReady) stateMachine.onPlaying() else stateMachine.onPaused()
+                        }
+                        Player.STATE_ENDED -> {
+                            stateMachine.onEnded()
+                        }
                     }
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (released) return
                     if (isPlaying) {
+                        _isConnected.value = true
                         stateMachine.onPlaying()
                     } else if (playbackState == Player.STATE_READY) {
                         stateMachine.onPaused()
@@ -101,9 +114,9 @@ class Media3PlayerAdapter(
 
     override fun prepare(url: String, mediaKind: MediaKind) {
         if (released) return
+        _isConnected.value = false
         val validation = urlPolicy.validate(url)
         if (validation !is UrlValidationResult.Allowed) {
-            _isConnected.value = false
             stateMachine.onError(PlayerFailure.UNSUPPORTED_FORMAT)
             return
         }
@@ -112,7 +125,6 @@ class Media3PlayerAdapter(
             MediaKind.DASH -> MimeTypes.APPLICATION_MPD
             MediaKind.PROGRESSIVE -> null
             MediaKind.UNKNOWN -> {
-                _isConnected.value = false
                 stateMachine.onError(PlayerFailure.UNSUPPORTED_FORMAT)
                 return
             }
@@ -121,7 +133,7 @@ class Media3PlayerAdapter(
             .setUri(validation.normalizedUrl)
             .apply { if (mimeType != null) setMimeType(mimeType) }
             .build()
-        _isConnected.value = true
+        // Remains disconnected until ExoPlayer actually reaches STATE_READY.
         player.setMediaItem(item)
         player.prepare()
         player.playWhenReady = true
@@ -192,33 +204,113 @@ class Media3PlayerAdapter(
         return result
     }
 
-    private class PolicyEnforcingDataSourceFactory(
-        private val delegate: DataSource.Factory,
-        private val urlPolicy: PlaybackUrlPolicy
-    ) : DataSource.Factory {
-        override fun createDataSource(): DataSource {
-            val inner = delegate.createDataSource()
-            return object : DataSource {
-                override fun addTransferListener(transferListener: TransferListener) =
-                    inner.addTransferListener(transferListener)
+    /**
+     * Disables automatic redirects and manually validates every redirect target
+     * (including HTTPS-to-HTTPS cross-host redirects and loops) before opening it.
+     */
+    private class RedirectValidatingHttpDataSource(
+        private val urlPolicy: PlaybackUrlPolicy,
+        private val redirectValidator: PlaybackRedirectValidator
+    ) : BaseDataSource(/* isNetwork = */ true) {
+        private var connection: HttpURLConnection? = null
+        private var inputStream: InputStream? = null
+        private var currentUri: Uri? = null
+        private var bytesRemaining: Long = C.LENGTH_UNSET.toLong()
+        private var opened = false
 
-                override fun open(dataSpec: DataSpec): Long {
-                    val url = dataSpec.uri.toString()
-                    if (urlPolicy.validate(url) !is UrlValidationResult.Allowed) {
-                        throw IOException("Blocked media request outside authorized host policy")
-                    }
-                    return inner.open(dataSpec)
-                }
-
-                override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-                    inner.read(buffer, offset, length)
-
-                override fun getUri(): Uri? = inner.uri
-
-                override fun getResponseHeaders(): Map<String, List<String>> = inner.responseHeaders
-
-                override fun close() = inner.close()
+        override fun open(dataSpec: DataSpec): Long {
+            val initialCheck = urlPolicy.validate(dataSpec.uri.toString())
+            if (initialCheck !is UrlValidationResult.Allowed) {
+                throw IOException("Blocked media request outside authorized host policy")
             }
+            var targetUrl = initialCheck.normalizedUrl
+            val visited = mutableSetOf<String>()
+            var redirects = 0
+
+            transferInitializing(dataSpec)
+            while (true) {
+                visited.add(targetUrl)
+                val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = READ_TIMEOUT_MS
+                    requestMethod = "GET"
+                    if (dataSpec.position > 0 || dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                        val end = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                            (dataSpec.position + dataSpec.length - 1).toString()
+                        } else ""
+                        setRequestProperty("Range", "bytes=${dataSpec.position}-$end")
+                    }
+                }
+                val code = conn.responseCode
+                if (code in REDIRECT_CODES) {
+                    val location = conn.getHeaderField("Location")
+                    conn.disconnect()
+                    val hop = redirectValidator.validateHop(targetUrl, location, visited, redirects)
+                    if (hop !is RedirectValidationResult.Allowed) {
+                        val reason = (hop as RedirectValidationResult.Rejected).reason
+                        throw IOException("Blocked media redirect ($reason)")
+                    }
+                    targetUrl = hop.resolvedUrl
+                    redirects++
+                    continue
+                }
+                if (code !in 200..299) {
+                    conn.disconnect()
+                    throw IOException("Unexpected HTTP status $code")
+                }
+                connection = conn
+                currentUri = Uri.parse(targetUrl)
+                inputStream = conn.inputStream
+                val contentLength = conn.contentLengthLong
+                bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                    dataSpec.length
+                } else {
+                    if (contentLength >= 0) contentLength else C.LENGTH_UNSET.toLong()
+                }
+                opened = true
+                transferStarted(dataSpec)
+                return bytesRemaining
+            }
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (length == 0) return 0
+            if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
+            val toRead = if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
+                minOf(length.toLong(), bytesRemaining).toInt()
+            } else length
+            val read = inputStream?.read(buffer, offset, toRead) ?: return C.RESULT_END_OF_INPUT
+            if (read == -1) return C.RESULT_END_OF_INPUT
+            if (bytesRemaining != C.LENGTH_UNSET.toLong()) bytesRemaining -= read
+            bytesTransferred(read)
+            return read
+        }
+
+        override fun getUri(): Uri? = currentUri
+
+        override fun getResponseHeaders(): Map<String, List<String>> =
+            connection?.headerFields?.filterKeys { it != null } ?: emptyMap()
+
+        override fun close() {
+            currentUri = null
+            try {
+                inputStream?.close()
+            } finally {
+                inputStream = null
+                connection?.disconnect()
+                connection = null
+                if (opened) {
+                    opened = false
+                    transferEnded()
+                }
+            }
+        }
+
+        companion object {
+            private const val CONNECT_TIMEOUT_MS = 10_000
+            private const val READ_TIMEOUT_MS = 15_000
+            private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         }
     }
 

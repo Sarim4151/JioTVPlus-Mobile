@@ -19,8 +19,8 @@ This ledger tracks actual implementation status without overclaiming unverified 
 | Search & discovery + history | **Implemented and CI-verified** | Channel/programme search, category & free-only filters, deduplicated history |
 | Favourites (`My List`) & Settings | **Implemented and CI-verified** | Reactive `StateFlow` persistence via `SharedPreferences` |
 | Authentication lifecycle & OTP UI | **Blocked by unavailable backend authorization** | Fails closed with `SERVICE_UNAVAILABLE` until authorized |
-| `PlaybackUrlPolicy` (strict URI & host allowlist) | **Implemented and CI-verified** | Empty-by-default allowlist; rejects non-HTTPS, userinfo, unexpected ports, fragments, whitespace, and unauthorized hosts |
-| `PlayerAdapter` lifecycle & `Media3PlayerAdapter` | **Implemented but not runtime-verified** | Wired via `AppContainer`/`MainViewModel`; cross-protocol redirects disabled; per-request URI re-validation; released on close and `onCleared()` |
+| `PlaybackUrlPolicy` & `PlaybackRedirectValidator` | **Implemented (pending CI verification)** | Empty-by-default allowlist; validates initial URL and every redirect hop (cross-host HTTPS, downgrades, malformed `Location`, loops, max 5 hops) |
+| `PlayerAdapterFactory` & `Media3PlayerAdapter` | **Implemented (pending CI / not runtime-verified)** | Wired into `MainViewModel` behind `AuthorizedStreamResolver.FAIL_CLOSED`; `isPlayerConnected` reflects `STATE_READY` only; observes audio/subtitle tracks; `RedirectValidatingHttpDataSource` disables automatic redirects; released on `closePlayer()` and `onCleared()` |
 | `PlayerScreen` fullscreen UI | **Implemented and CI-verified** | Mounts `PlayerView` and controls only when `isPlayerConnected == true`; honest authorization/failure states |
 | Live backend catalogue/EPG/playback | **Blocked by unavailable backend authorization** | Official API hosts, App Check, and platform header acceptance are unverified at runtime |
 | Widevine DRM licence acquisition | **Blocked by unavailable backend authorization** | Independent-client DRM licence authorization is unverified and never bypassed |

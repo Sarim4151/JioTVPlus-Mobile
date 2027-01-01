@@ -17,8 +17,10 @@ import com.sarim.jiotvplus.mobile.feature.epg.DefaultEpgRepository
 import com.sarim.jiotvplus.mobile.feature.epg.EpgRepository
 import com.sarim.jiotvplus.mobile.feature.favourites.DefaultFavouritesRepository
 import com.sarim.jiotvplus.mobile.feature.favourites.FavouritesRepository
+import com.sarim.jiotvplus.mobile.feature.player.AuthorizedStreamResolver
 import com.sarim.jiotvplus.mobile.feature.player.DefaultPlaybackRepository
 import com.sarim.jiotvplus.mobile.feature.player.Media3PlayerAdapter
+import com.sarim.jiotvplus.mobile.feature.player.PlaybackRedirectValidator
 import com.sarim.jiotvplus.mobile.feature.player.PlaybackRepository
 import com.sarim.jiotvplus.mobile.feature.player.PlaybackUrlPolicy
 import com.sarim.jiotvplus.mobile.feature.player.PlayerAdapterFactory
@@ -36,12 +38,13 @@ class AppContainer(
     val tokenStore: TokenStore,
     val preferencesStore: PreferencesStore,
     val playbackUrlPolicy: PlaybackUrlPolicy = PlaybackUrlPolicy.FAIL_CLOSED,
-    val playerAdapterFactory: PlayerAdapterFactory? = null
+    val authorizedStreamResolver: AuthorizedStreamResolver = AuthorizedStreamResolver.FAIL_CLOSED,
+    val playerAdapterFactory: PlayerAdapterFactory? = null,
+    val playbackRepository: PlaybackRepository = DefaultPlaybackRepository(apiTransport)
 ) {
     val settingsRepository: SettingsRepository = DefaultSettingsRepository(preferencesStore)
     val favouritesRepository: FavouritesRepository = DefaultFavouritesRepository(preferencesStore)
     val authRepository: AuthRepository = DefaultAuthRepository(apiTransport, tokenStore)
-    val playbackRepository: PlaybackRepository = DefaultPlaybackRepository(apiTransport)
 
     private val remoteCatalogue = RemoteCatalogueRepository(apiTransport)
     private val demoCatalogue = DemoCatalogueRepository()
@@ -65,17 +68,20 @@ class StreamMobileApplication : Application() {
             .getOrElse { InMemoryTokenStore() }
         val prefsStore: PreferencesStore = SharedPrefsPreferencesStore(this)
         val urlPolicy = PlaybackUrlPolicy.FAIL_CLOSED
+        val redirectValidator = PlaybackRedirectValidator(urlPolicy)
         container = AppContainer(
             apiTransport = UnconfiguredApiTransport(),
             tokenStore = tokenStore,
             preferencesStore = prefsStore,
             playbackUrlPolicy = urlPolicy,
+            authorizedStreamResolver = AuthorizedStreamResolver.FAIL_CLOSED,
             playerAdapterFactory = PlayerAdapterFactory { stateMachine, wifiOnly ->
                 Media3PlayerAdapter(
                     context = this,
                     stateMachine = stateMachine,
                     wifiOnlyHighQuality = wifiOnly,
-                    urlPolicy = urlPolicy
+                    urlPolicy = urlPolicy,
+                    redirectValidator = redirectValidator
                 )
             }
         )

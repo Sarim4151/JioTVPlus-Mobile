@@ -12,11 +12,14 @@ import com.sarim.jiotvplus.mobile.feature.catalogue.CatalogueResult
 import com.sarim.jiotvplus.mobile.feature.catalogue.ChannelSummary
 import com.sarim.jiotvplus.mobile.feature.catalogue.HomeCatalogue
 import com.sarim.jiotvplus.mobile.feature.catalogue.ProgrammeGuide
+import com.sarim.jiotvplus.mobile.feature.player.PlaybackAuthorizationResult
 import com.sarim.jiotvplus.mobile.feature.player.PlaybackTrackKind
 import com.sarim.jiotvplus.mobile.feature.player.PlayerAdapter
+import com.sarim.jiotvplus.mobile.feature.player.PlayerFailure
 import com.sarim.jiotvplus.mobile.feature.player.PlayerState
 import com.sarim.jiotvplus.mobile.feature.player.PlayerStateMachine
 import com.sarim.jiotvplus.mobile.feature.player.TrackOption
+import com.sarim.jiotvplus.mobile.feature.player.UrlValidationResult
 import com.sarim.jiotvplus.mobile.feature.search.SearchFilter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -282,7 +285,55 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             val result = container.playbackRepository.authorize(channel.id)
             playerMachine.onAuthorizationResult(result)
-            // Never attach or start ExoPlayer for denied, DRM-protected, or unverified demo streams.
+
+            if (result !is PlaybackAuthorizationResult.Authorized || result.authorization.requiresDrm) {
+                return@launch
+            }
+
+            // Fail closed unless a verified backend resolver supplies an allowed HTTPS stream.
+            val stream = container.authorizedStreamResolver.resolve(result.authorization)
+            if (stream == null) {
+                playerMachine.onError(PlayerFailure.UNKNOWN)
+                return@launch
+            }
+
+            val validation = container.playbackUrlPolicy.validate(stream.url)
+            if (validation !is UrlValidationResult.Allowed) {
+                playerMachine.onError(PlayerFailure.UNSUPPORTED_FORMAT)
+                return@launch
+            }
+
+            val factory = container.playerAdapterFactory
+            if (factory == null) {
+                playerMachine.onError(PlayerFailure.UNKNOWN)
+                return@launch
+            }
+
+            val adapter = factory.create(playerMachine, _uiState.value.settings.wifiOnlyHighQuality)
+            activeAdapter = adapter
+            observePlayerAdapter(adapter)
+            adapter.prepare(validation.normalizedUrl, stream.mediaKind)
+        }
+    }
+
+    private fun observePlayerAdapter(adapter: PlayerAdapter) {
+        adapterObserverJob?.cancel()
+        adapterObserverJob = viewModelScope.launch {
+            launch {
+                adapter.isConnected.collect { connected ->
+                    _uiState.update { it.copy(isPlayerConnected = connected) }
+                }
+            }
+            launch {
+                adapter.audioTracks.collect { tracks ->
+                    _uiState.update { it.copy(audioTracks = tracks) }
+                }
+            }
+            launch {
+                adapter.subtitleTracks.collect { tracks ->
+                    _uiState.update { it.copy(subtitleTracks = tracks) }
+                }
+            }
         }
     }
 
