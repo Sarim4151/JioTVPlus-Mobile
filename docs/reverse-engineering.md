@@ -61,3 +61,17 @@ These are class/type declarations, not a decompiled call graph. A class named `P
 - Channel catalogue, EPG and playback URL availability.
 - Whether all TV-only flows can legally and technically run on phones.
 - Whether the source APK is the same build as any previously modified APK; the package/version are confirmed here, but no comparison to another APK has been performed.
+## Additional DEX string-table evidence (2027-01-01)
+
+A second local pass over the five DEX string tables found additional app-owned model and field names. This is still static string evidence, not method-level execution tracing:
+
+- Authentication/session names include OTP send/verify request and response types, refresh-token data/response types, SSO refresh/device-info names, and Firebase authentication-token field labels.
+- Playback response type strings include nested HLS/M3U8 and DASH/MPD data models, frame-rate metadata, ad-break metadata, credits, and Widevine URL configuration model names.
+- Configuration model strings include EPG, search, ads, parental-control configuration, subscriber/non-subscriber configuration, and Widevine URL configuration.
+- Channel model signatures include current/next-program fields and content/deep-link metadata.
+
+These names show that the APK's data model surface anticipates these concepts. They do **not** prove that a particular endpoint is called, that a response is accepted on Android phones, that a playback URL is issued to a given account, or that a Widevine licence can be obtained. No endpoint, token, credential, licence URL, or user-specific data is recorded here.
+
+## Current analysis boundary
+
+The available workspace has no JADX, apktool, baksmali, or equivalent DEX decompiler installed. The current pass therefore stops at archive/manifest and DEX string/type/class-table evidence. Method-level call-site mapping remains pending; do not implement service requests from model names alone.
