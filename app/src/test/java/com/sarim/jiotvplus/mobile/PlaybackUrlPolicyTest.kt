@@ -70,8 +70,12 @@ class PlaybackUrlPolicyTest {
             policy.validate("")
         )
         assertEquals(
-            UrlValidationResult.Rejected(UrlRejectionReason.EMPTY_OR_MALFORMED),
+            UrlValidationResult.Rejected(UrlRejectionReason.CONTROL_OR_WHITESPACE),
             policy.validate("not a valid uri :::")
+        )
+        assertEquals(
+            UrlValidationResult.Rejected(UrlRejectionReason.EMPTY_OR_MALFORMED),
+            policy.validate("https://[invalid")
         )
     }
 }
