@@ -3,66 +3,145 @@ package com.sarim.jiotvplus.mobile
 import com.sarim.jiotvplus.mobile.feature.player.MediaHttpRequest
 import com.sarim.jiotvplus.mobile.feature.player.UrlConnectionMediaHttpExecutor
 import com.sarim.jiotvplus.mobile.feature.player.ValidatingHttpClient
-import com.sun.net.httpserver.HttpServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.BufferedInputStream
 import java.io.IOException
-import java.net.InetSocketAddress
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.Executors
 
 /**
- * Integration tests exercising the real [UrlConnectionMediaHttpExecutor]
- * against an ephemeral local JVM [HttpServer] on 127.0.0.1.
+ * Pure java.net.ServerSocket integration tests (compatible with Android's JVM
+ * unit-test classpath without com.sun.net.httpserver) exercising the real
+ * [UrlConnectionMediaHttpExecutor] over loopback TCP.
  */
 class UrlConnectionMediaHttpExecutorTest {
 
-    private lateinit var server: HttpServer
+    private lateinit var serverSocket: ServerSocket
+    private val pool = Executors.newCachedThreadPool()
+    @Volatile private var running = true
     private lateinit var baseUrl: String
 
     @Before
     fun setUp() {
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        val port = server.address.port
-        baseUrl = "http://127.0.0.1:$port"
-
-        server.createContext("/echo") { ex ->
-            val body = ex.requestBody.readBytes()
-            val ua = ex.requestHeaders.getFirst("User-Agent").orEmpty()
-            val xTest = ex.requestHeaders.getFirst("X-Test").orEmpty()
-            val resp = "${ex.requestMethod}|$ua|$xTest|${String(body)}".toByteArray()
-            ex.responseHeaders.add("X-Echo", "ok")
-            ex.sendResponseHeaders(200, resp.size.toLong())
-            ex.responseBody.use { it.write(resp) }
-        }
-
-        server.createContext("/redirect") { ex ->
-            ex.responseHeaders.add("Location", "$baseUrl/target")
-            ex.sendResponseHeaders(302, -1)
-            ex.close()
-        }
-
-        server.createContext("/range") { ex ->
-            val data = "0123456789".toByteArray()
-            val range = ex.requestHeaders.getFirst("Range")
-            if (range == "bytes=2-5") {
-                val slice = data.copyOfRange(2, 6)
-                ex.responseHeaders.add("Content-Range", "bytes 2-5/10")
-                ex.sendResponseHeaders(206, slice.size.toLong())
-                ex.responseBody.use { it.write(slice) }
-            } else {
-                ex.sendResponseHeaders(416, -1)
-                ex.close()
+        serverSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        baseUrl = "http://127.0.0.1:${serverSocket.localPort}"
+        pool.execute {
+            while (running) {
+                val client = try {
+                    serverSocket.accept()
+                } catch (_: IOException) {
+                    break
+                }
+                pool.execute { handleClient(client) }
             }
         }
-
-        server.start()
     }
 
     @After
     fun tearDown() {
-        server.stop(0)
+        running = false
+        runCatching { serverSocket.close() }
+        pool.shutdownNow()
+    }
+
+    private fun handleClient(socket: Socket) {
+        socket.use { s ->
+            s.soTimeout = 5_000
+            val input = BufferedInputStream(s.getInputStream())
+            val requestLine = readLine(input) ?: return
+            val parts = requestLine.split(" ")
+            if (parts.size < 2) return
+            val method = parts[0]
+            val path = parts[1]
+
+            val headers = mutableMapOf<String, String>()
+            while (true) {
+                val line = readLine(input) ?: break
+                if (line.isEmpty()) break
+                val colon = line.indexOf(':')
+                if (colon > 0) {
+                    headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
+                }
+            }
+            val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
+            val body = ByteArray(contentLength)
+            var offset = 0
+            while (offset < contentLength) {
+                val n = input.read(body, offset, contentLength - offset)
+                if (n <= 0) break
+                offset += n
+            }
+
+            val out = s.getOutputStream()
+            when (path) {
+                "/echo" -> {
+                    val ua = headers["user-agent"].orEmpty()
+                    val xTest = headers["x-test"].orEmpty()
+                    val resp = "$method|$ua|$xTest|${String(body)}".toByteArray()
+                    out.write(
+                        (
+                            "HTTP/1.1 200 OK\r\n" +
+                                "X-Echo: ok\r\n" +
+                                "Content-Length: ${resp.size}\r\n" +
+                                "Connection: close\r\n\r\n"
+                            ).toByteArray()
+                    )
+                    out.write(resp)
+                }
+                "/redirect" -> {
+                    out.write(
+                        (
+                            "HTTP/1.1 302 Found\r\n" +
+                                "Location: $baseUrl/target\r\n" +
+                                "Content-Length: 0\r\n" +
+                                "Connection: close\r\n\r\n"
+                            ).toByteArray()
+                    )
+                }
+                "/range" -> {
+                    val range = headers["range"]
+                    val data = "0123456789".toByteArray()
+                    if (range == "bytes=2-5") {
+                        val slice = data.copyOfRange(2, 6)
+                        out.write(
+                            (
+                                "HTTP/1.1 206 Partial Content\r\n" +
+                                    "Content-Range: bytes 2-5/10\r\n" +
+                                    "Content-Length: ${slice.size}\r\n" +
+                                    "Connection: close\r\n\r\n"
+                                ).toByteArray()
+                        )
+                        out.write(slice)
+                    } else {
+                        out.write(
+                            "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                .toByteArray()
+                        )
+                    }
+                }
+                else -> {
+                    out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                }
+            }
+            out.flush()
+        }
+    }
+
+    private fun readLine(input: BufferedInputStream): String? {
+        val sb = StringBuilder()
+        while (true) {
+            val ch = input.read()
+            if (ch == -1) return if (sb.isEmpty()) null else sb.toString()
+            if (ch == '\n'.code) break
+            if (ch != '\r'.code) sb.append(ch.toChar())
+        }
+        return sb.toString()
     }
 
     @Test
@@ -78,8 +157,7 @@ class UrlConnectionMediaHttpExecutorTest {
         try {
             assertEquals(200, response.statusCode)
             assertEquals("ok", response.firstHeader("X-Echo"))
-            val text = String(response.bodyStream.readBytes())
-            assertEquals("POST|StreamTest|abc|hello", text)
+            assertEquals("POST|StreamTest|abc|hello", String(response.bodyStream.readBytes()))
         } finally {
             response.closeAction()
         }

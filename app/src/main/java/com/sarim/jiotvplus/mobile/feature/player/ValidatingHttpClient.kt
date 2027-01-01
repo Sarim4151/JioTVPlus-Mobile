@@ -1,6 +1,7 @@
 package com.sarim.jiotvplus.mobile.feature.player
 
 import java.io.ByteArrayInputStream
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -51,10 +52,11 @@ fun interface MediaHttpExecutor {
  * - Validates initial URL and EVERY redirect hop (including HTTPS-to-HTTPS cross-host).
  * - Strips Authorization/Cookie/Proxy-Authorization on cross-origin redirects.
  * - Preserves method/body on 307/308; switches to GET without body on 301/302/303.
- * - Validates HTTP 206 Content-Range start, end, total length, Content-Length
- *   consistency, and signed-Long overflow bounds.
- * - Handles HTTP 200 fallback when Range is ignored, skipping leading bytes and
- *   never reporting more bytes than are actually available.
+ * - Validates HTTP 206 Content-Range start, end (never past requested end),
+ *   total length, Content-Length consistency, and signed-Long overflow bounds.
+ * - On HTTP 200 with unknown Content-Length, returns [MediaHttpRequest.LENGTH_UNSET]
+ *   (never claiming unconfirmed bytes) and enforces any requested length at stream level.
+ * - Closes underlying responses on every rejection or failure path.
  */
 class ValidatingHttpClient(
     private val urlPolicy: PlaybackUrlPolicy = PlaybackUrlPolicy.FAIL_CLOSED,
@@ -142,7 +144,7 @@ class ValidatingHttpClient(
                 throw IOException("Unexpected HTTP status $code")
             }
 
-            val bytesRemaining = resolveRangeAndStream(
+            val resolved = resolveRangeAndStream(
                 statusCode = code,
                 requestedPosition = initial.position,
                 requestedLength = initial.length,
@@ -152,8 +154,8 @@ class ValidatingHttpClient(
             return ValidatedOpenResult(
                 finalUrl = currentUrl,
                 responseHeaders = response.headers,
-                inputStream = response.bodyStream,
-                bytesRemaining = bytesRemaining,
+                inputStream = resolved.first,
+                bytesRemaining = resolved.second,
                 closeAction = response.closeAction
             )
         }
@@ -174,7 +176,7 @@ class ValidatingHttpClient(
         requestedPosition: Long,
         requestedLength: Long,
         response: MediaHttpResponse
-    ): Long {
+    ): Pair<InputStream, Long> {
         if (statusCode == HTTP_PARTIAL_CONTENT) {
             val contentRange = response.firstHeader("Content-Range")
             val match = contentRange?.let { CONTENT_RANGE_PATTERN.matchEntire(it.trim()) }
@@ -196,6 +198,13 @@ class ValidatingHttpClient(
             if (start != requestedPosition || end < start) {
                 response.closeAction()
                 throw IOException("Unexpected Content-Range $contentRange for offset $requestedPosition")
+            }
+            if (requestedLength != MediaHttpRequest.LENGTH_UNSET) {
+                val requestedEnd = requestedPosition + (requestedLength - 1L)
+                if (end > requestedEnd) {
+                    response.closeAction()
+                    throw IOException("Content-Range end $end exceeds requested end $requestedEnd")
+                }
             }
             val spanMinusOne = end - start
             if (spanMinusOne == Long.MAX_VALUE) {
@@ -221,17 +230,13 @@ class ValidatingHttpClient(
                 throw IOException("Content-Length ${response.contentLength} mismatches Content-Range span $available")
             }
 
-            return if (requestedLength != MediaHttpRequest.LENGTH_UNSET) {
-                minOf(requestedLength, available)
-            } else available
+            return response.bodyStream to available
         }
 
         // HTTP 200 (or other 2xx) fallback when the server ignores the Range header.
-        if (response.contentLength >= 0L) {
-            if (requestedPosition > response.contentLength) {
-                response.closeAction()
-                throw IOException("Requested offset $requestedPosition exceeds Content-Length ${response.contentLength}")
-            }
+        if (response.contentLength >= 0L && requestedPosition > response.contentLength) {
+            response.closeAction()
+            throw IOException("Requested offset $requestedPosition exceeds Content-Length ${response.contentLength}")
         }
 
         if (requestedPosition > 0L) {
@@ -249,13 +254,20 @@ class ValidatingHttpClient(
 
         if (response.contentLength >= 0L) {
             val available = response.contentLength - requestedPosition
-            return if (requestedLength != MediaHttpRequest.LENGTH_UNSET) {
+            val remaining = if (requestedLength != MediaHttpRequest.LENGTH_UNSET) {
                 minOf(requestedLength, available)
             } else available
+            val stream = if (requestedLength != MediaHttpRequest.LENGTH_UNSET && requestedLength < available) {
+                BoundedInputStream(response.bodyStream, requestedLength)
+            } else response.bodyStream
+            return stream to remaining
         }
 
-        // Unknown Content-Length: never invent a remaining count.
-        return requestedLength
+        // Unknown Content-Length: honestly report LENGTH_UNSET while bounding stream reads if requested.
+        val stream = if (requestedLength != MediaHttpRequest.LENGTH_UNSET) {
+            BoundedInputStream(response.bodyStream, requestedLength)
+        } else response.bodyStream
+        return stream to MediaHttpRequest.LENGTH_UNSET
     }
 
     private fun sameOrigin(a: String, b: String): Boolean {
@@ -271,6 +283,26 @@ class ValidatingHttpClient(
     private fun stripSensitiveHeaders(headers: MutableMap<String, String>) {
         headers.keys.removeAll { key ->
             SENSITIVE_CROSS_ORIGIN_HEADERS.any { it.equals(key, ignoreCase = true) }
+        }
+    }
+
+    private class BoundedInputStream(
+        delegate: InputStream,
+        private var remaining: Long
+    ) : FilterInputStream(delegate) {
+        override fun read(): Int {
+            if (remaining <= 0L) return -1
+            val value = super.read()
+            if (value != -1) remaining--
+            return value
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            if (remaining <= 0L) return -1
+            val count = super.read(b, off, minOf(len.toLong(), remaining).toInt())
+            if (count > 0) remaining -= count
+            return count
         }
     }
 

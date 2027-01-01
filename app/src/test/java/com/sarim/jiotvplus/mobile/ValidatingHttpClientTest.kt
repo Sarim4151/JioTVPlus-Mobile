@@ -239,4 +239,35 @@ class ValidatingHttpClientTest {
         }
         assertTrue(threwOverflow)
     }
+
+    @Test
+    fun range200UnknownContentLength_returnsUnsetAndBoundsStream() {
+        val result = ValidatingHttpClient(policy, executor = {
+            MediaHttpResponse(200, emptyMap(), ByteArrayInputStream("0123456789".toByteArray()), -1L)
+        }).open(MediaHttpRequest("https://cdn-a.example.test/file.mp4", position = 2L, length = 3L))
+        assertEquals(MediaHttpRequest.LENGTH_UNSET, result.bytesRemaining)
+        assertEquals("234", String(result.inputStream.readBytes()))
+        result.closeAction()
+    }
+
+    @Test
+    fun range206_rejectsEndBeyondRequestedEndAndClosesConnection() {
+        var closed = false
+        var threw = false
+        try {
+            ValidatingHttpClient(policy, executor = {
+                MediaHttpResponse(
+                    statusCode = 206,
+                    headers = mapOf("Content-Range" to listOf("bytes 0-5/10")),
+                    bodyStream = ByteArrayInputStream("012345".toByteArray()),
+                    contentLength = 6L,
+                    closeAction = { closed = true }
+                )
+            }).open(MediaHttpRequest("https://cdn-a.example.test/file.mp4", position = 0L, length = 4L))
+        } catch (_: IOException) {
+            threw = true
+        }
+        assertTrue(threw)
+        assertTrue(closed)
+    }
 }
