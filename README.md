@@ -17,6 +17,9 @@ An unofficial, phone-first Android reconstruction and modernization project base
 - `app/` — Android application (Kotlin + Jetpack Compose).
 - `.github/workflows/android.yml` — CI build and APK artifact upload.
 - `docs/reverse-engineering.md` — evidence ledger and analysis boundaries.
+- `docs/authentication-flow.md` — OTP, token exchange, session and App Check evidence.
+- `docs/catalogue-and-epg-flow.md` — catalogue, search, guide and Remote Config evidence.
+- `docs/playback-flow.md` — playback request, Media3 player and DRM evidence boundaries.
 
 ## Build
 
