@@ -2,7 +2,7 @@
 
 An unofficial, phone-first Android reconstruction and modernization project based on structural analysis of an APK supplied by the project owner.
 
-> **Status: reconstruction scaffold.** This repository does not yet contain a complete replacement for the original application, its private backend, account system, DRM configuration, or production playback flows.
+> **Status: reconstruction scaffold.** The repository does not yet contain a complete replacement for the original application, its private backend, account system, DRM configuration, or production playback flows.
 
 ## Goals
 
@@ -15,11 +15,15 @@ An unofficial, phone-first Android reconstruction and modernization project base
 ## Repository layout
 
 - `app/` — Android application (Kotlin + Jetpack Compose).
+- `app/.../feature/auth` — UI-safe authentication states and repository contract.
+- `app/.../feature/catalogue` — channel, home, search, and EPG domain contracts.
+- `app/.../feature/player` — playback authorization and player-state contracts.
 - `.github/workflows/android.yml` — CI build and APK artifact upload.
 - `docs/reverse-engineering.md` — evidence ledger and analysis boundaries.
 - `docs/authentication-flow.md` — OTP, token exchange, session and App Check evidence.
 - `docs/catalogue-and-epg-flow.md` — catalogue, search, guide and Remote Config evidence.
 - `docs/playback-flow.md` — playback request, Media3 player and DRM evidence boundaries.
+- `docs/mobile-implementation-architecture.md` — staged phone-first implementation plan and security boundaries.
 
 ## Build
 
@@ -35,7 +39,9 @@ This is an independent, unofficial compatibility project. It does not include th
 
 ## Current evidence
 
-The inspected APK contains five DEX files and strings identifying the JioTV+ package namespace, Jetpack Compose, AndroidX Media3 1.9.4, Retrofit, Ktor/OkHttp, Room, and an Android Leanback feature declaration. These are static indicators, not proof that all original features can be reproduced. See [reverse-engineering notes](docs/reverse-engineering.md).
+The inspected APK contains five DEX files and strings identifying the JioTV+ package namespace, Jetpack Compose, AndroidX Media3 1.9.4, Retrofit, Ktor/OkHttp, Room, and an Android Leanback feature declaration. Static analysis traced phone-marked OTP request construction, catalogue/EPG request families, playback authorization, and Media3 source construction. It did not establish phone-classified catalogue/playback authorization or the complete DRM licence flow. See the flow documents for evidence and limitations.
+
+The current Kotlin contracts are transport-independent foundations only. They do not make network requests or claim that Jio's service accepts this app.
 
 ## CI
 
