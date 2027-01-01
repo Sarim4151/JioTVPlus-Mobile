@@ -9,35 +9,22 @@ An unofficial, phone-first Android reconstruction and modernization project base
 - Replace TV-first navigation with a polished, responsive Android phone interface.
 - Preserve legitimate sign-in and playback only where the original service and account authorize it.
 - Use AndroidX Media3 for playback rather than reimplementing codecs or DRM.
-- Add a small Rust/JNI module only for measured CPU-heavy, non-platform work.
+- Keep platform services and app logic in Kotlin; introduce other languages only if profiling proves a concrete need.
 - Build reproducibly with GitHub Actions.
 
 ## Repository layout
 
 - `app/` — Android application (Kotlin + Jetpack Compose).
-- `native/core/` — Rust library exposed through JNI.
 - `.github/workflows/android.yml` — CI build and APK artifact upload.
 - `docs/reverse-engineering.md` — evidence ledger and analysis boundaries.
 
 ## Build
 
-Requirements: JDK 17, Android SDK, Android SDK Platform 35, Android Build Tools 35.0.0, and Android NDK 27.2.12479018.
-
-Android-only debug build:
+Requirements: JDK 17, Android SDK, Android SDK Platform 35, and Android Build Tools 35.0.0.
 
 ```bash
 gradle :app:assembleDebug
 ```
-
-Build with the Rust native library (arm64-v8a):
-
-```bash
-cargo install cargo-ndk
-cargo ndk -t arm64-v8a -o app/src/main/jniLibs build --manifest-path native/core/Cargo.toml
-./gradlew :app:assembleDebug
-```
-
-The app has a safe Kotlin fallback when the Rust library is not packaged.
 
 ## Legal and security boundaries
 
