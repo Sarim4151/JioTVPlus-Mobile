@@ -309,6 +309,88 @@ class PlayerIntegrationTest {
         assertEquals(1, created.first().releaseCount)
     }
 
+    @Test
+    fun adapterCreationFailure_failsClosedWithoutLeakingAdapter() = runTest {
+        val clearRepo = object : PlaybackRepository {
+            override suspend fun authorize(contentId: String) = PlaybackAuthorizationResult.Authorized(
+                PlaybackAuthorization(contentId, MediaKind.HLS, requiresDrm = false, expiresAtEpochMillis = null)
+            )
+        }
+        val vm = MainViewModel(
+            AppContainer(
+                apiTransport = UnconfiguredApiTransport(),
+                tokenStore = InMemoryTokenStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                playbackUrlPolicy = PlaybackUrlPolicy(setOf("streams.example.test")),
+                authorizedStreamResolver = AuthorizedStreamResolver {
+                    VerifiedClearStream("https://streams.example.test/live.m3u8", MediaKind.HLS)
+                },
+                playerAdapterFactory = PlayerAdapterFactory { _, _ ->
+                    throw IllegalStateException("Simulated ExoPlayer init failure")
+                },
+                playbackRepository = clearRepo
+            )
+        )
+        advanceUntilIdle()
+        vm.openPlayer(sampleChannel)
+        advanceUntilIdle()
+
+        assertNull(vm.currentPlayerAdapter())
+        assertFalse(vm.uiState.value.isPlayerConnected)
+        assertEquals(PlayerState.Failed(PlayerFailure.UNKNOWN), vm.uiState.value.playerState)
+    }
+
+    @Test
+    fun replacingActivePlayer_releasesOldAdapterAndIgnoresOldCallbacks() = runTest {
+        val adapters = mutableListOf<StubAdapter>()
+        val clearRepo = object : PlaybackRepository {
+            override suspend fun authorize(contentId: String) = PlaybackAuthorizationResult.Authorized(
+                PlaybackAuthorization(contentId, MediaKind.HLS, requiresDrm = false, expiresAtEpochMillis = null)
+            )
+        }
+        val vm = MainViewModel(
+            AppContainer(
+                apiTransport = UnconfiguredApiTransport(),
+                tokenStore = InMemoryTokenStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                playbackUrlPolicy = PlaybackUrlPolicy(setOf("streams.example.test")),
+                authorizedStreamResolver = AuthorizedStreamResolver { auth ->
+                    VerifiedClearStream("https://streams.example.test/${auth.contentId}.m3u8", MediaKind.HLS)
+                },
+                playerAdapterFactory = PlayerAdapterFactory { _, _ ->
+                    StubAdapter().also { adapters += it }
+                },
+                playbackRepository = clearRepo
+            )
+        )
+        advanceUntilIdle()
+
+        vm.openPlayer(sampleChannel.copy(id = "ch-1"))
+        advanceUntilIdle()
+        adapters[0].emitReady(listOf(TrackOption("1:0:0", "ENG", "en", true)), emptyList())
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isPlayerConnected)
+
+        vm.openPlayer(sampleChannel.copy(id = "ch-2"))
+        advanceUntilIdle()
+        assertEquals(1, adapters[0].releaseCount)
+        assertFalse(vm.uiState.value.isPlayerConnected)
+
+        // Late emission from replaced adapter A must not affect B's UI state.
+        adapters[0].emitReady(listOf(TrackOption("1:0:0", "STALE", "xx", true)), emptyList())
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isPlayerConnected)
+        assertTrue(vm.uiState.value.audioTracks.isEmpty())
+
+        // Disconnected track selection must be rejected.
+        vm.selectTrack(PlaybackTrackKind.AUDIO, "1:0:0")
+        assertNull(adapters[1].lastTrackId)
+
+        vm.closePlayer()
+        advanceUntilIdle()
+        assertEquals(1, adapters[1].releaseCount)
+    }
+
     private class StubAdapter : PlayerAdapter {
         private val _audio = MutableStateFlow<List<TrackOption>>(emptyList())
         override val audioTracks: StateFlow<List<TrackOption>> = _audio

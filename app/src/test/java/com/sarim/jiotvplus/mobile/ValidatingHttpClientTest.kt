@@ -270,4 +270,34 @@ class ValidatingHttpClientTest {
         assertTrue(threw)
         assertTrue(closed)
     }
+
+    @Test
+    fun rejectedResponses_alwaysCloseUnderlyingResponse() {
+        val statuses = listOf(416, 404, 500)
+        statuses.forEach { code ->
+            var closed = false
+            var threw = false
+            try {
+                ValidatingHttpClient(policy, executor = {
+                    MediaHttpResponse(code, emptyMap(), ByteArrayInputStream(ByteArray(0)), 0L, closeAction = { closed = true })
+                }).open(MediaHttpRequest("https://cdn-a.example.test/file.mp4"))
+            } catch (_: IOException) {
+                threw = true
+            }
+            assertTrue("Expected IOException for HTTP $code", threw)
+            assertTrue("Expected closeAction invoked for HTTP $code", closed)
+        }
+
+        var skipClosed = false
+        var skipThrew = false
+        try {
+            ValidatingHttpClient(policy, executor = {
+                MediaHttpResponse(200, emptyMap(), ByteArrayInputStream("01".toByteArray()), -1L, closeAction = { skipClosed = true })
+            }).open(MediaHttpRequest("https://cdn-a.example.test/file.mp4", position = 10L))
+        } catch (_: IOException) {
+            skipThrew = true
+        }
+        assertTrue(skipThrew)
+        assertTrue(skipClosed)
+    }
 }

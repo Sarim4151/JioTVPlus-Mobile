@@ -315,9 +315,16 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 return@launch
             }
 
-            val adapter = factory.create(playerMachine, _uiState.value.settings.wifiOnlyHighQuality)
+            val adapter = try {
+                factory.create(playerMachine, _uiState.value.settings.wifiOnlyHighQuality)
+            } catch (_: Exception) {
+                if (requestGeneration == playbackGeneration) {
+                    playerMachine.onError(PlayerFailure.UNKNOWN)
+                }
+                return@launch
+            }
             if (requestGeneration != playbackGeneration) {
-                adapter.release()
+                runCatching { adapter.release() }
                 return@launch
             }
             activeAdapter = adapter
