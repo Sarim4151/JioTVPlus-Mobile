@@ -258,6 +258,57 @@ class PlayerIntegrationTest {
         assertEquals(1, created.first().releaseCount)
     }
 
+    @Test
+    fun staleStreamResolution_cannotReplaceLatestSelection() = runTest {
+        val resolveA = kotlinx.coroutines.CompletableDeferred<VerifiedClearStream?>()
+        val resolveB = kotlinx.coroutines.CompletableDeferred<VerifiedClearStream?>()
+        val created = mutableListOf<StubAdapter>()
+        val repo = object : PlaybackRepository {
+            override suspend fun authorize(contentId: String) = PlaybackAuthorizationResult.Authorized(
+                PlaybackAuthorization(contentId, MediaKind.HLS, requiresDrm = false, expiresAtEpochMillis = null)
+            )
+        }
+        val chA = sampleChannel.copy(id = "ch-A", name = "Channel A")
+        val chB = sampleChannel.copy(id = "ch-B", name = "Channel B")
+
+        val vm = MainViewModel(
+            AppContainer(
+                apiTransport = UnconfiguredApiTransport(),
+                tokenStore = InMemoryTokenStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                playbackUrlPolicy = PlaybackUrlPolicy(setOf("streams.example.test")),
+                authorizedStreamResolver = AuthorizedStreamResolver { auth ->
+                    if (auth.contentId == "ch-A") resolveA.await() else resolveB.await()
+                },
+                playerAdapterFactory = PlayerAdapterFactory { _, _ ->
+                    StubAdapter().also { created += it }
+                },
+                playbackRepository = repo
+            )
+        )
+        advanceUntilIdle()
+
+        vm.openPlayer(chA)
+        advanceUntilIdle()
+        vm.openPlayer(chB)
+        advanceUntilIdle()
+
+        resolveB.complete(VerifiedClearStream("https://streams.example.test/ch-B.m3u8", MediaKind.HLS))
+        advanceUntilIdle()
+        resolveA.complete(VerifiedClearStream("https://streams.example.test/ch-A.m3u8", MediaKind.HLS))
+        advanceUntilIdle()
+
+        assertEquals("ch-B", vm.uiState.value.activePlayerChannel?.id)
+        assertEquals(1, created.size)
+        assertEquals("https://streams.example.test/ch-B.m3u8", created.first().preparedUrl)
+
+        // Closing twice must remain safe and idempotent.
+        vm.closePlayer()
+        vm.closePlayer()
+        advanceUntilIdle()
+        assertEquals(1, created.first().releaseCount)
+    }
+
     private class StubAdapter : PlayerAdapter {
         private val _audio = MutableStateFlow<List<TrackOption>>(emptyList())
         override val audioTracks: StateFlow<List<TrackOption>> = _audio

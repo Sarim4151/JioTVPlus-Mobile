@@ -49,10 +49,12 @@ fun interface MediaHttpExecutor {
  *
  * Security & correctness invariants:
  * - Validates initial URL and EVERY redirect hop (including HTTPS-to-HTTPS cross-host).
- * - Strips Authorization/Cookie headers on cross-origin redirects.
+ * - Strips Authorization/Cookie/Proxy-Authorization on cross-origin redirects.
  * - Preserves method/body on 307/308; switches to GET without body on 301/302/303.
- * - Validates HTTP 206 Content-Range offsets, skips leading bytes on 200 for ranged
- *   requests, and fails cleanly on 416 or mismatched range responses.
+ * - Validates HTTP 206 Content-Range start, end, total length, Content-Length
+ *   consistency, and signed-Long overflow bounds.
+ * - Handles HTTP 200 fallback when Range is ignored, skipping leading bytes and
+ *   never reporting more bytes than are actually available.
  */
 class ValidatingHttpClient(
     private val urlPolicy: PlaybackUrlPolicy = PlaybackUrlPolicy.FAIL_CLOSED,
@@ -60,9 +62,26 @@ class ValidatingHttpClient(
     private val executor: MediaHttpExecutor = UrlConnectionMediaHttpExecutor
 ) {
     fun open(initial: MediaHttpRequest): ValidatedOpenResult {
+        if (initial.position < 0L) {
+            throw IOException("Invalid negative range position ${initial.position}")
+        }
+        if (initial.length != MediaHttpRequest.LENGTH_UNSET && initial.length < 0L) {
+            throw IOException("Invalid negative range length ${initial.length}")
+        }
+
         val initialCheck = urlPolicy.validate(initial.url)
         if (initialCheck !is UrlValidationResult.Allowed) {
             throw IOException("Blocked media request outside authorized host policy")
+        }
+
+        if (initial.length == 0L) {
+            return ValidatedOpenResult(
+                finalUrl = initialCheck.normalizedUrl,
+                responseHeaders = emptyMap(),
+                inputStream = ByteArrayInputStream(ByteArray(0)),
+                bytesRemaining = 0L,
+                closeAction = {}
+            )
         }
 
         var currentUrl = initialCheck.normalizedUrl
@@ -72,11 +91,8 @@ class ValidatingHttpClient(
             .filterKeys { it.isNotBlank() && !it.equals("Range", ignoreCase = true) }
             .toMutableMap()
 
-        if (initial.position > 0L || initial.length != MediaHttpRequest.LENGTH_UNSET) {
-            val end = if (initial.length != MediaHttpRequest.LENGTH_UNSET) {
-                (initial.position + initial.length - 1L).toString()
-            } else ""
-            currentHeaders["Range"] = "bytes=${initial.position}-$end"
+        buildRangeHeader(initial.position, initial.length)?.let { rangeHeader ->
+            currentHeaders["Range"] = rangeHeader
         }
 
         val visited = mutableSetOf<String>()
@@ -143,6 +159,16 @@ class ValidatingHttpClient(
         }
     }
 
+    private fun buildRangeHeader(position: Long, length: Long): String? {
+        if (position == 0L && length == MediaHttpRequest.LENGTH_UNSET) return null
+        if (length == MediaHttpRequest.LENGTH_UNSET) return "bytes=$position-"
+        val spanMinusOne = length - 1L
+        if (position > Long.MAX_VALUE - spanMinusOne) {
+            throw IOException("Range end overflows 64-bit signed integer")
+        }
+        return "bytes=$position-${position + spanMinusOne}"
+    }
+
     private fun resolveRangeAndStream(
         statusCode: Int,
         requestedPosition: Long,
@@ -156,16 +182,56 @@ class ValidatingHttpClient(
                     response.closeAction()
                     throw IOException("Missing or invalid Content-Range header on HTTP 206")
                 }
-            val start = match.groupValues[1].toLongOrNull() ?: -1L
-            val end = match.groupValues[2].toLongOrNull() ?: -1L
+            val start = match.groupValues[1].toLongOrNull()
+                ?: run {
+                    response.closeAction()
+                    throw IOException("Content-Range start overflows Long: $contentRange")
+                }
+            val end = match.groupValues[2].toLongOrNull()
+                ?: run {
+                    response.closeAction()
+                    throw IOException("Content-Range end overflows Long: $contentRange")
+                }
+            val totalToken = match.groupValues[3]
             if (start != requestedPosition || end < start) {
                 response.closeAction()
                 throw IOException("Unexpected Content-Range $contentRange for offset $requestedPosition")
             }
-            val available = (end - start) + 1L
+            val spanMinusOne = end - start
+            if (spanMinusOne == Long.MAX_VALUE) {
+                response.closeAction()
+                throw IOException("Content-Range span overflows Long: $contentRange")
+            }
+            val available = spanMinusOne + 1L
+
+            if (totalToken != "*") {
+                val total = totalToken.toLongOrNull()
+                    ?: run {
+                        response.closeAction()
+                        throw IOException("Content-Range total overflows Long: $contentRange")
+                    }
+                if (total <= 0L || end >= total || start >= total) {
+                    response.closeAction()
+                    throw IOException("Inconsistent Content-Range total length: $contentRange")
+                }
+            }
+
+            if (response.contentLength >= 0L && response.contentLength != available) {
+                response.closeAction()
+                throw IOException("Content-Length ${response.contentLength} mismatches Content-Range span $available")
+            }
+
             return if (requestedLength != MediaHttpRequest.LENGTH_UNSET) {
                 minOf(requestedLength, available)
             } else available
+        }
+
+        // HTTP 200 (or other 2xx) fallback when the server ignores the Range header.
+        if (response.contentLength >= 0L) {
+            if (requestedPosition > response.contentLength) {
+                response.closeAction()
+                throw IOException("Requested offset $requestedPosition exceeds Content-Length ${response.contentLength}")
+            }
         }
 
         if (requestedPosition > 0L) {
@@ -181,14 +247,15 @@ class ValidatingHttpClient(
             }
         }
 
-        if (requestedLength != MediaHttpRequest.LENGTH_UNSET) {
-            return requestedLength
+        if (response.contentLength >= 0L) {
+            val available = response.contentLength - requestedPosition
+            return if (requestedLength != MediaHttpRequest.LENGTH_UNSET) {
+                minOf(requestedLength, available)
+            } else available
         }
-        return if (response.contentLength >= 0L) {
-            maxOf(0L, response.contentLength - requestedPosition)
-        } else {
-            MediaHttpRequest.LENGTH_UNSET
-        }
+
+        // Unknown Content-Length: never invent a remaining count.
+        return requestedLength
     }
 
     private fun sameOrigin(a: String, b: String): Boolean {

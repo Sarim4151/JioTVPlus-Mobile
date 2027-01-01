@@ -176,4 +176,67 @@ class ValidatingHttpClientTest {
     fun defaultFailClosedClient_blocksAllHosts() {
         ValidatingHttpClient().open(MediaHttpRequest("https://api-jiotvplus.media.jio.com/live.m3u8"))
     }
+
+    @Test
+    fun range200Fallback_clampsToAvailableBytesAndRejectsOffsetPastEof() {
+        val shortResp = ValidatingHttpClient(policy, executor = {
+            val full = "012345".toByteArray()
+            MediaHttpResponse(200, emptyMap(), ByteArrayInputStream(full), full.size.toLong())
+        }).open(MediaHttpRequest("https://cdn-a.example.test/file.mp4", position = 4L, length = 10L))
+        assertEquals(2L, shortResp.bytesRemaining)
+        assertEquals("45", String(shortResp.inputStream.readBytes()))
+        shortResp.closeAction()
+
+        var threwPastEof = false
+        try {
+            ValidatingHttpClient(policy, executor = {
+                val full = "0123".toByteArray()
+                MediaHttpResponse(200, emptyMap(), ByteArrayInputStream(full), full.size.toLong())
+            }).open(MediaHttpRequest("https://cdn-a.example.test/file.mp4", position = 10L))
+        } catch (_: IOException) {
+            threwPastEof = true
+        }
+        assertTrue(threwPastEof)
+    }
+
+    @Test
+    fun range206_rejectsInconsistentTotalContentLengthAndOverflow() {
+        val badCases = listOf(
+            // end >= total
+            MediaHttpResponse(206, mapOf("Content-Range" to listOf("bytes 0-10/10")), ByteArrayInputStream(ByteArray(11)), 11L),
+            // Content-Length != span
+            MediaHttpResponse(206, mapOf("Content-Range" to listOf("bytes 0-3/10")), ByteArrayInputStream(ByteArray(2)), 2L),
+            // Long overflow on end
+            MediaHttpResponse(206, mapOf("Content-Range" to listOf("bytes 0-99999999999999999999/*")), ByteArrayInputStream(ByteArray(0)), 0L)
+        )
+        badCases.forEach { resp ->
+            var threw = false
+            try {
+                ValidatingHttpClient(policy, executor = { resp })
+                    .open(MediaHttpRequest("https://cdn-a.example.test/file.mp4", position = 0L, length = 4L))
+            } catch (_: IOException) {
+                threw = true
+            }
+            assertTrue("Expected IOException for $resp", threw)
+        }
+    }
+
+    @Test
+    fun zeroLengthAndOverflowRangeRequest_handledSafely() {
+        val empty = ValidatingHttpClient(policy, executor = {
+            throw AssertionError("Network must not be called for length == 0")
+        }).open(MediaHttpRequest("https://cdn-a.example.test/file.mp4", position = 0L, length = 0L))
+        assertEquals(0L, empty.bytesRemaining)
+        empty.closeAction()
+
+        var threwOverflow = false
+        try {
+            ValidatingHttpClient(policy, executor = {
+                MediaHttpResponse(200, emptyMap(), ByteArrayInputStream(ByteArray(0)), 0L)
+            }).open(MediaHttpRequest("https://cdn-a.example.test/file.mp4", position = Long.MAX_VALUE - 1L, length = 10L))
+        } catch (_: IOException) {
+            threwOverflow = true
+        }
+        assertTrue(threwOverflow)
+    }
 }
