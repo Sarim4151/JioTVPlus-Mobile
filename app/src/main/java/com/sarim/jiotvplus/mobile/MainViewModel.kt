@@ -61,6 +61,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val playerMachine = PlayerStateMachine()
     private var activeAdapter: PlayerAdapter? = null
     private var adapterObserverJob: Job? = null
+    private var playbackRequestJob: Job? = null
+    private var playbackGeneration: Long = 0L
     private val _uiState = MutableStateFlow(
         MainUiState(
             settings = container.settingsRepository.settings.value,
@@ -272,6 +274,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun currentPlayerAdapter(): PlayerAdapter? = activeAdapter
 
     fun openPlayer(channel: ChannelSummary) {
+        val requestGeneration = ++playbackGeneration
+        cancelPendingPlaybackRequest()
         releasePlayerAdapter()
         _uiState.update {
             it.copy(
@@ -282,8 +286,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             )
         }
         playerMachine.beginAuthorization()
-        viewModelScope.launch {
+        playbackRequestJob = viewModelScope.launch {
             val result = container.playbackRepository.authorize(channel.id)
+            if (requestGeneration != playbackGeneration) return@launch
             playerMachine.onAuthorizationResult(result)
 
             if (result !is PlaybackAuthorizationResult.Authorized || result.authorization.requiresDrm) {
@@ -292,6 +297,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
             // Fail closed unless a verified backend resolver supplies an allowed HTTPS stream.
             val stream = container.authorizedStreamResolver.resolve(result.authorization)
+            if (requestGeneration != playbackGeneration) return@launch
             if (stream == null) {
                 playerMachine.onError(PlayerFailure.UNKNOWN)
                 return@launch
@@ -310,28 +316,38 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             }
 
             val adapter = factory.create(playerMachine, _uiState.value.settings.wifiOnlyHighQuality)
+            if (requestGeneration != playbackGeneration) {
+                adapter.release()
+                return@launch
+            }
             activeAdapter = adapter
-            observePlayerAdapter(adapter)
+            observePlayerAdapter(adapter, requestGeneration)
             adapter.prepare(validation.normalizedUrl, stream.mediaKind)
         }
     }
 
-    private fun observePlayerAdapter(adapter: PlayerAdapter) {
+    private fun observePlayerAdapter(adapter: PlayerAdapter, expectedGeneration: Long) {
         adapterObserverJob?.cancel()
         adapterObserverJob = viewModelScope.launch {
             launch {
                 adapter.isConnected.collect { connected ->
-                    _uiState.update { it.copy(isPlayerConnected = connected) }
+                    if (expectedGeneration == playbackGeneration) {
+                        _uiState.update { it.copy(isPlayerConnected = connected) }
+                    }
                 }
             }
             launch {
                 adapter.audioTracks.collect { tracks ->
-                    _uiState.update { it.copy(audioTracks = tracks) }
+                    if (expectedGeneration == playbackGeneration) {
+                        _uiState.update { it.copy(audioTracks = tracks) }
+                    }
                 }
             }
             launch {
                 adapter.subtitleTracks.collect { tracks ->
-                    _uiState.update { it.copy(subtitleTracks = tracks) }
+                    if (expectedGeneration == playbackGeneration) {
+                        _uiState.update { it.copy(subtitleTracks = tracks) }
+                    }
                 }
             }
         }
@@ -350,6 +366,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun closePlayer() {
+        playbackGeneration++
+        cancelPendingPlaybackRequest()
         releasePlayerAdapter()
         playerMachine.reset()
         _uiState.update {
@@ -362,6 +380,11 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    private fun cancelPendingPlaybackRequest() {
+        playbackRequestJob?.cancel()
+        playbackRequestJob = null
+    }
+
     private fun releasePlayerAdapter() {
         adapterObserverJob?.cancel()
         adapterObserverJob = null
@@ -370,6 +393,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     override fun onCleared() {
+        playbackGeneration++
+        cancelPendingPlaybackRequest()
         releasePlayerAdapter()
         super.onCleared()
     }

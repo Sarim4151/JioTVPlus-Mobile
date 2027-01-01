@@ -22,10 +22,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.io.IOException
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * AndroidX Media3 implementation of [PlayerAdapter] for explicitly authorized,
@@ -205,73 +202,50 @@ class Media3PlayerAdapter(
     }
 
     /**
-     * Disables automatic redirects and manually validates every redirect target
-     * (including HTTPS-to-HTTPS cross-host redirects and loops) before opening it.
+     * Forwards full Media3 DataSpec properties (method, headers, body, range)
+     * through [ValidatingHttpClient] so every redirect hop and range response
+     * is strictly validated before data flows to ExoPlayer.
      */
     private class RedirectValidatingHttpDataSource(
-        private val urlPolicy: PlaybackUrlPolicy,
-        private val redirectValidator: PlaybackRedirectValidator
+        urlPolicy: PlaybackUrlPolicy,
+        redirectValidator: PlaybackRedirectValidator
     ) : BaseDataSource(/* isNetwork = */ true) {
-        private var connection: HttpURLConnection? = null
+        private val httpClient = ValidatingHttpClient(urlPolicy, redirectValidator)
         private var inputStream: InputStream? = null
+        private var closeAction: (() -> Unit)? = null
+        private var responseHeaders: Map<String, List<String>> = emptyMap()
         private var currentUri: Uri? = null
         private var bytesRemaining: Long = C.LENGTH_UNSET.toLong()
         private var opened = false
 
         override fun open(dataSpec: DataSpec): Long {
-            val initialCheck = urlPolicy.validate(dataSpec.uri.toString())
-            if (initialCheck !is UrlValidationResult.Allowed) {
-                throw IOException("Blocked media request outside authorized host policy")
-            }
-            var targetUrl = initialCheck.normalizedUrl
-            val visited = mutableSetOf<String>()
-            var redirects = 0
-
-            transferInitializing(dataSpec)
-            while (true) {
-                visited.add(targetUrl)
-                val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = false
-                    connectTimeout = CONNECT_TIMEOUT_MS
-                    readTimeout = READ_TIMEOUT_MS
-                    requestMethod = "GET"
-                    if (dataSpec.position > 0 || dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                        val end = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                            (dataSpec.position + dataSpec.length - 1).toString()
-                        } else ""
-                        setRequestProperty("Range", "bytes=${dataSpec.position}-$end")
-                    }
-                }
-                val code = conn.responseCode
-                if (code in REDIRECT_CODES) {
-                    val location = conn.getHeaderField("Location")
-                    conn.disconnect()
-                    val hop = redirectValidator.validateHop(targetUrl, location, visited, redirects)
-                    if (hop !is RedirectValidationResult.Allowed) {
-                        val reason = (hop as RedirectValidationResult.Rejected).reason
-                        throw IOException("Blocked media redirect ($reason)")
-                    }
-                    targetUrl = hop.resolvedUrl
-                    redirects++
-                    continue
-                }
-                if (code !in 200..299) {
-                    conn.disconnect()
-                    throw IOException("Unexpected HTTP status $code")
-                }
-                connection = conn
-                currentUri = Uri.parse(targetUrl)
-                inputStream = conn.inputStream
-                val contentLength = conn.contentLengthLong
-                bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+            val request = MediaHttpRequest(
+                url = dataSpec.uri.toString(),
+                method = dataSpec.httpMethodString,
+                headers = dataSpec.httpRequestHeaders,
+                position = dataSpec.position,
+                length = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
                     dataSpec.length
                 } else {
-                    if (contentLength >= 0) contentLength else C.LENGTH_UNSET.toLong()
-                }
-                opened = true
-                transferStarted(dataSpec)
-                return bytesRemaining
+                    MediaHttpRequest.LENGTH_UNSET
+                },
+                body = dataSpec.httpBody
+            )
+
+            transferInitializing(dataSpec)
+            val result = httpClient.open(request)
+            currentUri = Uri.parse(result.finalUrl)
+            responseHeaders = result.responseHeaders
+            inputStream = result.inputStream
+            closeAction = result.closeAction
+            bytesRemaining = if (result.bytesRemaining != MediaHttpRequest.LENGTH_UNSET) {
+                result.bytesRemaining
+            } else {
+                C.LENGTH_UNSET.toLong()
             }
+            opened = true
+            transferStarted(dataSpec)
+            return bytesRemaining
         }
 
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
@@ -289,28 +263,21 @@ class Media3PlayerAdapter(
 
         override fun getUri(): Uri? = currentUri
 
-        override fun getResponseHeaders(): Map<String, List<String>> =
-            connection?.headerFields?.filterKeys { it != null } ?: emptyMap()
+        override fun getResponseHeaders(): Map<String, List<String>> = responseHeaders
 
         override fun close() {
             currentUri = null
+            responseHeaders = emptyMap()
             try {
-                inputStream?.close()
+                closeAction?.invoke()
             } finally {
                 inputStream = null
-                connection?.disconnect()
-                connection = null
+                closeAction = null
                 if (opened) {
                     opened = false
                     transferEnded()
                 }
             }
-        }
-
-        companion object {
-            private const val CONNECT_TIMEOUT_MS = 10_000
-            private const val READ_TIMEOUT_MS = 15_000
-            private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         }
     }
 

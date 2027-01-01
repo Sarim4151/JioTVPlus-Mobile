@@ -9,7 +9,7 @@ This ledger tracks actual implementation status without overclaiming unverified 
 | Area | Status | Notes |
 | --- | --- | --- |
 | Static APK audit & evidence reconciliation | **Implemented and verified** | `docs/evidence-reconciliation.md` reconciles all 6 docs with `JIOTVPLUS_COMPLETE_APK_ANALYSIS.txt` |
-| Gradle build, HTTPS security config & CI | **Implemented and CI-verified** | `usesCleartextTraffic="false"`, `network_security_config.xml`, no Rust/Cargo/JNI/NDK infrastructure |
+| Gradle build, HTTPS security config & CI | **Implemented and CI-verified** | Baseline `dad3f3c` passed CI; `usesCleartextTraffic="false"`, `network_security_config.xml`, no Rust/Cargo/JNI/NDK |
 | AMOLED dark theme & shared UI components | **Implemented and CI-verified** | `core/ui/theme/StreamTheme.kt`, `core/ui/components/CommonComponents.kt` |
 | Core networking (`ApiTransport`, `HostPolicy`) | **Implemented and CI-verified** | Defaults to `UnconfiguredApiTransport`; never fabricates responses |
 | Encrypted token storage (`EncryptedSharedPreferences`) | **Implemented but not runtime-verified** | Wired in `StreamMobileApplication`; no device/emulator test performed |
@@ -19,8 +19,9 @@ This ledger tracks actual implementation status without overclaiming unverified 
 | Search & discovery + history | **Implemented and CI-verified** | Channel/programme search, category & free-only filters, deduplicated history |
 | Favourites (`My List`) & Settings | **Implemented and CI-verified** | Reactive `StateFlow` persistence via `SharedPreferences` |
 | Authentication lifecycle & OTP UI | **Blocked by unavailable backend authorization** | Fails closed with `SERVICE_UNAVAILABLE` until authorized |
-| `PlaybackUrlPolicy` & `PlaybackRedirectValidator` | **Implemented (pending CI verification)** | Empty-by-default allowlist; validates initial URL and every redirect hop (cross-host HTTPS, downgrades, malformed `Location`, loops, max 5 hops) |
-| `PlayerAdapterFactory` & `Media3PlayerAdapter` | **Implemented (pending CI / not runtime-verified)** | Wired into `MainViewModel` behind `AuthorizedStreamResolver.FAIL_CLOSED`; `isPlayerConnected` reflects `STATE_READY` only; observes audio/subtitle tracks; `RedirectValidatingHttpDataSource` disables automatic redirects; released on `closePlayer()` and `onCleared()` |
+| `PlaybackUrlPolicy` & `PlaybackRedirectValidator` | **Implemented and CI-verified (`dad3f3c`)** | Empty-by-default allowlist; validates every redirect hop (cross-host HTTPS, downgrades, malformed `Location`, loops, max 5 hops) |
+| `ValidatingHttpClient` (range, headers, redirects) | **Implemented (pending CI verification)** | Preserves `DataSpec` method/headers/body/range, validates 206 `Content-Range`, skips leading bytes on 200, rejects 416, strips `Authorization`/`Cookie` on cross-origin redirects |
+| `PlayerAdapterFactory` & `Media3PlayerAdapter` | **Implemented and CI-verified (`dad3f3c`) / not runtime-verified** | Wired into `MainViewModel` behind `AuthorizedStreamResolver.FAIL_CLOSED`; `isPlayerConnected` reflects `STATE_READY` only; generation-guarded cancellation prevents stale channel-switch races |
 | `PlayerScreen` fullscreen UI | **Implemented and CI-verified** | Mounts `PlayerView` and controls only when `isPlayerConnected == true`; honest authorization/failure states |
 | Live backend catalogue/EPG/playback | **Blocked by unavailable backend authorization** | Official API hosts, App Check, and platform header acceptance are unverified at runtime |
 | Widevine DRM licence acquisition | **Blocked by unavailable backend authorization** | Independent-client DRM licence authorization is unverified and never bypassed |

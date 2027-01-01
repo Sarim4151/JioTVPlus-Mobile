@@ -201,6 +201,63 @@ class PlayerIntegrationTest {
         assertEquals(PlayerState.Idle, vm.uiState.value.playerState)
     }
 
+    @Test
+    fun rapidChannelSwitching_ignoresStaleAuthorizationAndReleasesOldAdapter() = runTest {
+        val gateA = kotlinx.coroutines.CompletableDeferred<PlaybackAuthorizationResult>()
+        val gateB = kotlinx.coroutines.CompletableDeferred<PlaybackAuthorizationResult>()
+        val created = mutableListOf<StubAdapter>()
+        val repo = object : PlaybackRepository {
+            override suspend fun authorize(contentId: String): PlaybackAuthorizationResult =
+                if (contentId == "ch-A") gateA.await() else gateB.await()
+        }
+        val chA = sampleChannel.copy(id = "ch-A", name = "Channel A")
+        val chB = sampleChannel.copy(id = "ch-B", name = "Channel B")
+
+        val vm = MainViewModel(
+            AppContainer(
+                apiTransport = UnconfiguredApiTransport(),
+                tokenStore = InMemoryTokenStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                playbackUrlPolicy = PlaybackUrlPolicy(setOf("streams.example.test")),
+                authorizedStreamResolver = AuthorizedStreamResolver { auth ->
+                    VerifiedClearStream("https://streams.example.test/${auth.contentId}.m3u8", MediaKind.HLS)
+                },
+                playerAdapterFactory = PlayerAdapterFactory { _, _ ->
+                    StubAdapter().also { created += it }
+                },
+                playbackRepository = repo
+            )
+        )
+        advanceUntilIdle()
+
+        vm.openPlayer(chA)
+        vm.openPlayer(chB)
+        advanceUntilIdle()
+
+        // Complete B first, then stale A afterwards.
+        gateB.complete(
+            PlaybackAuthorizationResult.Authorized(
+                PlaybackAuthorization("ch-B", MediaKind.HLS, requiresDrm = false, expiresAtEpochMillis = null)
+            )
+        )
+        advanceUntilIdle()
+
+        gateA.complete(
+            PlaybackAuthorizationResult.Authorized(
+                PlaybackAuthorization("ch-A", MediaKind.HLS, requiresDrm = false, expiresAtEpochMillis = null)
+            )
+        )
+        advanceUntilIdle()
+
+        assertEquals("ch-B", vm.uiState.value.activePlayerChannel?.id)
+        assertEquals(1, created.size)
+        assertEquals("https://streams.example.test/ch-B.m3u8", created.first().preparedUrl)
+
+        vm.closePlayer()
+        advanceUntilIdle()
+        assertEquals(1, created.first().releaseCount)
+    }
+
     private class StubAdapter : PlayerAdapter {
         private val _audio = MutableStateFlow<List<TrackOption>>(emptyList())
         override val audioTracks: StateFlow<List<TrackOption>> = _audio
