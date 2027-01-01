@@ -20,6 +20,7 @@ An unofficial, phone-first Android reconstruction and modernization project base
 - `app/.../feature/player` — playback authorization and player-state contracts.
 - `.github/workflows/android.yml` — CI build and APK artifact upload.
 - `docs/reverse-engineering.md` — evidence ledger and analysis boundaries.
+- `docs/base-apk-audit.md` — consolidated original APK identity, static findings, confidence limits and exhaustive-audit checklist.
 - `docs/authentication-flow.md` — OTP, token exchange, session and App Check evidence.
 - `docs/catalogue-and-epg-flow.md` — catalogue, search, guide and Remote Config evidence.
 - `docs/playback-flow.md` — playback request, Media3 player and DRM evidence boundaries.
