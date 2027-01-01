@@ -391,7 +391,95 @@ class PlayerIntegrationTest {
         assertEquals(1, adapters[1].releaseCount)
     }
 
-    private class StubAdapter : PlayerAdapter {
+    @Test
+    fun prepareFailure_releasesAdapterClearsStateAndReportsUnknown() = runTest {
+        val adapter = StubAdapter(throwOnPrepare = true)
+        val clearRepo = object : PlaybackRepository {
+            override suspend fun authorize(contentId: String) = PlaybackAuthorizationResult.Authorized(
+                PlaybackAuthorization(contentId, MediaKind.HLS, requiresDrm = false, expiresAtEpochMillis = null)
+            )
+        }
+        val vm = MainViewModel(
+            AppContainer(
+                apiTransport = UnconfiguredApiTransport(),
+                tokenStore = InMemoryTokenStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                playbackUrlPolicy = PlaybackUrlPolicy(setOf("streams.example.test")),
+                authorizedStreamResolver = AuthorizedStreamResolver {
+                    VerifiedClearStream("https://streams.example.test/live.m3u8", MediaKind.HLS)
+                },
+                playerAdapterFactory = PlayerAdapterFactory { _, _ -> adapter },
+                playbackRepository = clearRepo
+            )
+        )
+        advanceUntilIdle()
+        vm.openPlayer(sampleChannel)
+        advanceUntilIdle()
+
+        assertNull(vm.currentPlayerAdapter())
+        assertEquals(1, adapter.releaseCount)
+        assertFalse(vm.uiState.value.isPlayerConnected)
+        assertTrue(vm.uiState.value.audioTracks.isEmpty())
+        assertTrue(vm.uiState.value.subtitleTracks.isEmpty())
+        assertEquals(PlayerState.Failed(PlayerFailure.UNKNOWN), vm.uiState.value.playerState)
+    }
+
+    @Test
+    fun throwingRelease_doesNotBreakReplacementOrClose() = runTest {
+        val adapters = mutableListOf<StubAdapter>()
+        val clearRepo = object : PlaybackRepository {
+            override suspend fun authorize(contentId: String) = PlaybackAuthorizationResult.Authorized(
+                PlaybackAuthorization(contentId, MediaKind.HLS, requiresDrm = false, expiresAtEpochMillis = null)
+            )
+        }
+        val vm = MainViewModel(
+            AppContainer(
+                apiTransport = UnconfiguredApiTransport(),
+                tokenStore = InMemoryTokenStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                playbackUrlPolicy = PlaybackUrlPolicy(setOf("streams.example.test")),
+                authorizedStreamResolver = AuthorizedStreamResolver { auth ->
+                    VerifiedClearStream("https://streams.example.test/${auth.contentId}.m3u8", MediaKind.HLS)
+                },
+                playerAdapterFactory = PlayerAdapterFactory { _, _ ->
+                    StubAdapter(throwOnRelease = true).also { adapters += it }
+                },
+                playbackRepository = clearRepo
+            )
+        )
+        advanceUntilIdle()
+        vm.openPlayer(sampleChannel.copy(id = "ch-1"))
+        advanceUntilIdle()
+        vm.openPlayer(sampleChannel.copy(id = "ch-2"))
+        advanceUntilIdle()
+        assertEquals(1, adapters[0].releaseCount)
+        assertNotNull(vm.currentPlayerAdapter())
+
+        vm.closePlayer()
+        vm.closePlayer()
+        advanceUntilIdle()
+        assertNull(vm.currentPlayerAdapter())
+        assertEquals(1, adapters[1].releaseCount)
+        assertEquals(PlayerState.Idle, vm.uiState.value.playerState)
+    }
+
+    @Test
+    fun trackSelectionHelpers_validateBoundsTypeAndSupport() {
+        assertEquals(0 to 1, com.sarim.jiotvplus.mobile.feature.player.Media3PlayerAdapter.parseTrackId("1:0:1", 1))
+        assertNull(com.sarim.jiotvplus.mobile.feature.player.Media3PlayerAdapter.parseTrackId("3:0:1", 1))
+        assertNull(com.sarim.jiotvplus.mobile.feature.player.Media3PlayerAdapter.parseTrackId("1:-1:0", 1))
+        assertNull(com.sarim.jiotvplus.mobile.feature.player.Media3PlayerAdapter.parseTrackId("bad", 1))
+
+        assertTrue(com.sarim.jiotvplus.mobile.feature.player.Media3PlayerAdapter.isTrackSelectionValid(0, 2, 1, 3, true))
+        assertFalse(com.sarim.jiotvplus.mobile.feature.player.Media3PlayerAdapter.isTrackSelectionValid(2, 2, 0, 3, true))
+        assertFalse(com.sarim.jiotvplus.mobile.feature.player.Media3PlayerAdapter.isTrackSelectionValid(0, 2, 3, 3, true))
+        assertFalse(com.sarim.jiotvplus.mobile.feature.player.Media3PlayerAdapter.isTrackSelectionValid(0, 2, 0, 3, false))
+    }
+
+    private class StubAdapter(
+        private val throwOnPrepare: Boolean = false,
+        private val throwOnRelease: Boolean = false
+    ) : PlayerAdapter {
         private val _audio = MutableStateFlow<List<TrackOption>>(emptyList())
         override val audioTracks: StateFlow<List<TrackOption>> = _audio
         private val _subs = MutableStateFlow<List<TrackOption>>(emptyList())
@@ -405,6 +493,7 @@ class PlayerIntegrationTest {
 
         override fun prepare(url: String, mediaKind: MediaKind) {
             preparedUrl = url
+            if (throwOnPrepare) throw IllegalStateException("Simulated prepare failure")
         }
 
         fun emitReady(audio: List<TrackOption>, subtitles: List<TrackOption>) {
@@ -424,6 +513,7 @@ class PlayerIntegrationTest {
             _connected.value = false
             _audio.value = emptyList()
             _subs.value = emptyList()
+            if (throwOnRelease) throw IllegalStateException("Simulated release failure")
         }
     }
 }

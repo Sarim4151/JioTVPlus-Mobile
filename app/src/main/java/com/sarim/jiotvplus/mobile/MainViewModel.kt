@@ -329,7 +329,26 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             }
             activeAdapter = adapter
             observePlayerAdapter(adapter, requestGeneration)
-            adapter.prepare(validation.normalizedUrl, stream.mediaKind)
+            try {
+                adapter.prepare(validation.normalizedUrl, stream.mediaKind)
+            } catch (_: Exception) {
+                runCatching { adapter.release() }
+                if (activeAdapter === adapter) {
+                    adapterObserverJob?.cancel()
+                    adapterObserverJob = null
+                    activeAdapter = null
+                }
+                if (requestGeneration == playbackGeneration) {
+                    _uiState.update {
+                        it.copy(
+                            isPlayerConnected = false,
+                            audioTracks = emptyList(),
+                            subtitleTracks = emptyList()
+                        )
+                    }
+                    playerMachine.onError(PlayerFailure.UNKNOWN)
+                }
+            }
         }
     }
 
@@ -393,10 +412,17 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private fun releasePlayerAdapter() {
-        adapterObserverJob?.cancel()
-        adapterObserverJob = null
-        activeAdapter?.release()
-        activeAdapter = null
+        val observer = adapterObserverJob
+        val adapter = activeAdapter
+        try {
+            observer?.cancel()
+            if (adapter != null) {
+                runCatching { adapter.release() }
+            }
+        } finally {
+            adapterObserverJob = null
+            activeAdapter = null
+        }
     }
 
     override fun onCleared() {

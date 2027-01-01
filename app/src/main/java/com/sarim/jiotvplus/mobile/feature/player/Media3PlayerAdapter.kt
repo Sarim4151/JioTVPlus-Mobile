@@ -143,20 +143,24 @@ class Media3PlayerAdapter(
 
     override fun selectTrack(kind: PlaybackTrackKind, trackId: String) {
         if (released || !_isConnected.value) return
-        val parts = trackId.split(":")
-        if (parts.size != 3) return
-        val trackType = parts[0].toIntOrNull() ?: return
         val expectedType = when (kind) {
             PlaybackTrackKind.AUDIO -> C.TRACK_TYPE_AUDIO
             PlaybackTrackKind.SUBTITLE -> C.TRACK_TYPE_TEXT
         }
-        if (trackType != expectedType) return
-        val groupIndex = parts[1].toIntOrNull() ?: return
-        val trackIndex = parts[2].toIntOrNull() ?: return
-        val target = player.currentTracks.groups.filter { it.type == trackType }.getOrNull(groupIndex) ?: return
+        val (groupIndex, trackIndex) = parseTrackId(trackId, expectedType) ?: return
+        val matchingGroups = player.currentTracks.groups.filter { it.type == expectedType }
+        val target = matchingGroups.getOrNull(groupIndex) ?: return
+        if (!isTrackSelectionValid(
+                groupIndex = groupIndex,
+                groupCount = matchingGroups.size,
+                trackIndex = trackIndex,
+                trackLength = target.length,
+                isSupported = target.isTrackSupported(trackIndex)
+            )
+        ) return
         val override = TrackSelectionOverride(target.mediaTrackGroup, trackIndex)
         trackSelector.parameters = trackSelector.buildUponParameters()
-            .clearOverridesOfType(trackType)
+            .clearOverridesOfType(expectedType)
             .addOverride(override)
             .build()
     }
@@ -234,18 +238,29 @@ class Media3PlayerAdapter(
 
             transferInitializing(dataSpec)
             val result = httpClient.open(request)
-            currentUri = Uri.parse(result.finalUrl)
-            responseHeaders = result.responseHeaders
-            inputStream = result.inputStream
-            closeAction = result.closeAction
-            bytesRemaining = if (result.bytesRemaining != MediaHttpRequest.LENGTH_UNSET) {
-                result.bytesRemaining
-            } else {
-                C.LENGTH_UNSET.toLong()
+            try {
+                currentUri = Uri.parse(result.finalUrl)
+                responseHeaders = result.responseHeaders
+                inputStream = result.inputStream
+                closeAction = result.closeAction
+                bytesRemaining = if (result.bytesRemaining != MediaHttpRequest.LENGTH_UNSET) {
+                    result.bytesRemaining
+                } else {
+                    C.LENGTH_UNSET.toLong()
+                }
+                opened = true
+                transferStarted(dataSpec)
+                return bytesRemaining
+            } catch (error: Throwable) {
+                currentUri = null
+                responseHeaders = emptyMap()
+                inputStream = null
+                closeAction = null
+                bytesRemaining = C.LENGTH_UNSET.toLong()
+                opened = false
+                runCatching { result.closeAction() }
+                throw error
             }
-            opened = true
-            transferStarted(dataSpec)
-            return bytesRemaining
         }
 
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
@@ -266,22 +281,49 @@ class Media3PlayerAdapter(
         override fun getResponseHeaders(): Map<String, List<String>> = responseHeaders
 
         override fun close() {
-            currentUri = null
-            responseHeaders = emptyMap()
+            val pendingClose = closeAction
+            val wasOpened = opened
             try {
-                closeAction?.invoke()
+                if (pendingClose != null) {
+                    runCatching { pendingClose() }
+                }
             } finally {
+                currentUri = null
+                responseHeaders = emptyMap()
                 inputStream = null
                 closeAction = null
-                if (opened) {
+                bytesRemaining = C.LENGTH_UNSET.toLong()
+                if (wasOpened) {
                     opened = false
-                    transferEnded()
+                    runCatching { transferEnded() }
                 }
             }
         }
     }
 
     companion object {
+        fun parseTrackId(trackId: String, expectedType: Int): Pair<Int, Int>? {
+            val parts = trackId.split(":")
+            if (parts.size != 3) return null
+            val trackType = parts[0].toIntOrNull() ?: return null
+            if (trackType != expectedType) return null
+            val groupIndex = parts[1].toIntOrNull() ?: return null
+            val trackIndex = parts[2].toIntOrNull() ?: return null
+            if (groupIndex < 0 || trackIndex < 0) return null
+            return groupIndex to trackIndex
+        }
+
+        fun isTrackSelectionValid(
+            groupIndex: Int,
+            groupCount: Int,
+            trackIndex: Int,
+            trackLength: Int,
+            isSupported: Boolean
+        ): Boolean =
+            groupIndex in 0 until groupCount &&
+                trackIndex in 0 until trackLength &&
+                isSupported
+
         fun mapPlaybackException(errorCode: Int): PlayerFailure = when (errorCode) {
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
