@@ -75,3 +75,18 @@ These names show that the APK's data model surface anticipates these concepts. T
 ## Current analysis boundary
 
 The available workspace has no JADX, apktool, baksmali, or equivalent DEX decompiler installed. The current pass therefore stops at archive/manifest and DEX string/type/class-table evidence. Method-level call-site mapping remains pending; do not implement service requests from model names alone.
+## Method-reference tracing (2027-01-01)
+
+A lightweight DEX code-item scan was used to resolve selected invoke instructions from the app-owned `MainActivity` and `JioTvPlusApplication` methods. This is stronger than string-table evidence, but it is not a full decompilation and does not reconstruct every branch or runtime value.
+
+Confirmed call references:
+
+- `JioTvPlusApplication.onCreate()` calls the app's `AppCheckInitializer.initialize()`, `RemoteConfigManager.initialize(...)`, and `RemoteConfigManager.fetchAndActivate(...)`. It also reads `EnvironmentConfig` values and configures analytics/Crashlytics components.
+- `MainActivity.onResume()` calls `RemoteConfigManager.fetchAndActivate(...)` and invokes Media3 `Player.setPlayWhenReady(...)` and `Player.play()` through the app's player-related state holder.
+- `MainActivity.onStop()` invokes Media3 `Player.setPlayWhenReady(...)` and `Player.pause()` through the same general player lifecycle path.
+- `MainActivity.onCreate()` installs a `CookieManager`, creates a Compose view, and routes its launch intent to an app-owned intent handler. `onNewIntent()` routes subsequent intents through that handler too.
+- `MainActivity` also contains `dispatchKeyEvent(...)` handling, which is consistent with the original app retaining TV/remote-key support. This alone does not establish phone UX behaviour.
+
+Implementation consequence: the original app has an application-startup remote-config path and an Activity-level Media3 lifecycle path. Our reconstruction should keep remote configuration optional and lifecycle-safe, but must not assume access to the original private services. The app's player should pause/resume according to Android lifecycle and audio-focus policy, not simply mirror the original calls.
+
+Still not established: the concrete auth/OTP network call path, refresh-token request path, catalogue/EPG request path, playback-request path, DRM licence exchange, and whether the original backend accepts this phone app's device identity. Those require deeper method-level analysis and, where necessary, authorised runtime evidence.
