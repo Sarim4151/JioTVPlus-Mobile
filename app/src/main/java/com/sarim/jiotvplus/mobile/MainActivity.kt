@@ -100,7 +100,10 @@ private fun StreamMobileApp() {
             ) {
                 ScreenHeader(tab = selectedTab)
                 when (selectedTab) {
-                    AppTab.HOME -> HomeScreen(onOpenLive = { selectedTab = AppTab.LIVE })
+                    AppTab.HOME -> HomeScreen(
+                        onOpenLive = { selectedTab = AppTab.LIVE },
+                        onOpenSearch = { selectedTab = AppTab.SEARCH }
+                    )
                     AppTab.LIVE -> LiveScreen()
                     AppTab.SEARCH -> SearchScreen(
                         query = searchQuery,
@@ -152,7 +155,7 @@ private fun ScreenHeader(tab: AppTab) {
 }
 
 @Composable
-private fun HomeScreen(onOpenLive: () -> Unit) {
+private fun HomeScreen(onOpenLive: () -> Unit, onOpenSearch: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -251,7 +254,7 @@ private fun HomeScreen(onOpenLive: () -> Unit) {
                     title = "Find a show",
                     subtitle = "Search catalogue",
                     tint = Lime,
-                    onClick = onOpenLive
+                    onClick = onOpenSearch
                 )
             }
         }
