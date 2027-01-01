@@ -93,7 +93,7 @@ The manifest defines a custom dynamic receiver permission (protectionLevel=0x2) 
 ### Other declared components
 The manifest also includes Firebase component discovery, Firebase sessions, Firebase initialization, Firebase Analytics measurement components, AndroidX Startup, WorkManager services/receivers, Room invalidation, Compose resource provider, Google Play Services API activity, Jio Ads interstitial and in-app WebView activities, transport scheduling components and ProfileInstaller receivers. Most are non-exported or protected by platform permissions. WorkManager's job service is exported but protected by BIND_JOB_SERVICE; WorkManager diagnostics and ProfileInstaller receivers are exported behind DUMP.
 
-No app-owned bound service or content provider beyond the declared STB provider integration was identified in the manifest inventory. This statement is limited to the manifest components, not dynamically registered runtime components.
+No app-owned content provider is declared in the manifest. The queries section lists the authority of an external STB subscriber-ID provider, and the app requests the associated custom read permission. This indicates package-visibility/integration intent; it is not a provider hosted by this APK. This inventory is limited to manifest-declared components, not dynamically registered runtime components.
 
 ## 6. Resources, UI assets and local configuration
 
