@@ -28,11 +28,19 @@ In `smali_classes5/J1/L9.smali`, `.method public static final j(...)` (`L32120�
 
 ---
 
-## 2. `HomeScreen.kt` Evidence (`J1/Z7.smali`, `Y1/I.smali`)
+## 2. Verified `HomeScreen.kt` Delegation (`B1.a` Drawer + `o4.d` MainContent + `o4.a` BottomNavigationBar)
 
-- **`J1/Z7.smali:879` (`HomeScreen.kt:74`):** Constructed in `J1/L9.smali:11971` and `a2/v.smali:1608`. Casts captures to `LJ1/U5`, `kotlinx.coroutines.B`, and **`androidx.compose.material3.DrawerState`**, wired through `LD2/b.<init>(..., 10, ...)` inside Compose `remember`.
-- **`Y1/I.smali:230` (`HomeScreen.kt:93`):** Reads `State<Number>` (`intValue()`), `State<LJ1/X0>`, `State<JioTvPlusConfig>`, and `LJ1/U5`.
-- **Unresolved:** Full emitted Compose layout nodes, `Dp` spacing constants, and scroll containers inside `h6.invoke`, `R1/U.invoke`, `Z7.invoke`, and `I.invoke` remain untraced (heavy R8-compiled Compose lambdas).
+- **`J1/Z7.smali:879` (`HomeScreen.kt:74`) → `composables/B1.a` (`L1016`, `DrawerContent.kt:66`):**
+  - Renders the existing navigation drawer (`DrawerContent`, `DrawerHeader`, `UserProfileSection`, `ProfileAvatar`, `ProfileInfo`, `DrawerMenuItems`, `DrawerMenuItem`, `DrawerFooter`).
+- **`Y1/I.smali:230` (`HomeScreen.kt:93`) → `composables/o4.d` (`L515`, `MainContent.kt:121`):**
+  - `composables/o4.smali` (8,120 lines) **already contains**:
+    - **`o4.a` — `BottomNavigationBar (MainContent.kt:720)`** (`L7 / L217`)
+    - **`o4.d` — `MainContent (MainContent.kt:121)`** (`L1175 / L1860`), with an **`"ANDROID_TV"` check at `L3134`**
+    - `GridCategoryScreen (MainContent.kt:515)`, `SeeAllPageScreen (MainContent.kt:534)`, `CarouselPage (MainContent.kt:556)`, `MoreSlideBox (MainContent.kt:572)`
+- **Confirmed vs Hypothesis / Unresolved:**
+  - **Confirmed (static):** The APK already includes both `DrawerContent` (`B1.a`) and `BottomNavigationBar` (`o4.a`).
+  - **Unresolved:** The exact boolean/branch at `o4.smali:3134` (and whether it gates `BottomNavigationBar` vs drawer/TV chrome, and whether it separates phones from tablets) has **not** yet been traced.
+  - **Runtime-unverified:** Live rendering, auth, Widevine licensing, and streaming on physical phones.
 
 ---
 
