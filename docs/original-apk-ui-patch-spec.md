@@ -28,18 +28,20 @@ In `smali_classes5/J1/L9.smali`, `.method public static final j(...)` (`L32120�
 
 ---
 
-## 2. Verified `HomeScreen.kt` Delegation (`B1.a` Drawer + `o4.d` MainContent + `o4.a` BottomNavigationBar)
+## 2. Verified `HomeScreen.kt` → `B1.a` / `o4.d` / `o4.a` (`BottomNavigationBar`)
 
 - **`J1/Z7.smali:879` (`HomeScreen.kt:74`) → `composables/B1.a` (`L1016`, `DrawerContent.kt:66`):**
   - Renders the existing navigation drawer (`DrawerContent`, `DrawerHeader`, `UserProfileSection`, `ProfileAvatar`, `ProfileInfo`, `DrawerMenuItems`, `DrawerMenuItem`, `DrawerFooter`).
 - **`Y1/I.smali:230` (`HomeScreen.kt:93`) → `composables/o4.d` (`L515`, `MainContent.kt:121`):**
-  - `composables/o4.smali` (8,120 lines) **already contains**:
-    - **`o4.a` — `BottomNavigationBar (MainContent.kt:720)`** (`L7 / L217`)
-    - **`o4.d` — `MainContent (MainContent.kt:121)`** (`L1175 / L1860`), with an **`"ANDROID_TV"` check at `L3134`**
-    - `GridCategoryScreen (MainContent.kt:515)`, `SeeAllPageScreen (MainContent.kt:534)`, `CarouselPage (MainContent.kt:556)`, `MoreSlideBox (MainContent.kt:572)`
-- **Confirmed vs Hypothesis / Unresolved:**
-  - **Confirmed (static):** The APK already includes both `DrawerContent` (`B1.a`) and `BottomNavigationBar` (`o4.a`).
-  - **Unresolved:** The exact boolean/branch at `o4.smali:3134` (and whether it gates `BottomNavigationBar` vs drawer/TV chrome, and whether it separates phones from tablets) has **not** yet been traced.
+  - **`o4.smali:3134–3189` (`ANDROID_TV` check) — CONFIRMED:** Computes:
+    `v15 = !containsIgnoreCase(LJ1/a->b, "ANDROID_TV") && (config?.data?.getShowLayerCorousel() == true)`
+    It does **not** directly gate `BottomNavigationBar`, and because `!isAndroidTv` covers both `ANDROID_PHONE` and `ANDROID_TABLET`, it is **not phone-only**.
+  - **`o4.a` — `BottomNavigationBar (MainContent.kt:720)` (`L7 / L217`):** Only **2 callers** in `smali_classes5`:
+    - **`X1/h.smali:628`** (`MainContent.<anonymous>.<anonymous> (MainContent.kt:348)`) — the **only** real UI call site.
+    - **`Y1/f.smali:195`** — compiler-generated Compose recomposition wrapper (returns `LR2/D;->a`).
+- **Comparison with `J1/a.smali`, `MainActivity.smali`, and `v77`:**
+  - Every traced `"ANDROID_TV"` check (`MainActivity.smali:2160–2192`, `J1/L9.smali:34280–34296`, `J1/U5.smali:28142–28156`, `J1/m5.smali:278–298`, `o4.smali:3134–3189`) treats all non-TV devices (phones **and** tablets) identically.
+  - **Explicit patch decision:** **No safe, isolated phone-only Smali patch is proven.** Missing evidence: the condition guarding `X1/h.smali:482–628`, downstream consumers of `v15` in `o4.d`, and full layout constants inside `B1.a`/`o4.a`.
   - **Runtime-unverified:** Live rendering, auth, Widevine licensing, and streaming on physical phones.
 
 ---
