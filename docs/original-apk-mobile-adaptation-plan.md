@@ -11,7 +11,7 @@
 
 - **Recommended strategy:** **Approach B — Targeted Smali/DEX UI-only modification** (layered on Approach A's manifest/resource compatibility checks), **not** Approach C (full source rebuild).
 - **Can the original streaming implementation realistically be retained?** **Conditionally yes — statically supported, runtime-unverified.** The original APK (`com.jio.media.jiotvplus` `6.0.10` / `versionCode 6010`) already contains a complete, self-contained KMP + Compose + Ktor + Media3 `1.9.4` + Widevine pipeline with **zero custom JNI/Rust/NDK libraries**. Retaining its untouched DEX code avoids rewriting authentication, App Check, catalogue, EPG, entitlement, and DRM subsystems. However, **this conclusion cannot be finalized until the actual APK binary is available in the workspace** and runtime behaviour is verified on target devices.
-- **Critical missing input in this workspace:** Neither the audited `base.apk` (`com.jio.media.jiotvplus` `6.0.10`, SHA-256 `01f4e6c06b60a5226836c39ff1a757786061292370be20cd78e6817820c22384`) nor any previous working phone-installable build exists in `/data/user/0/com.androidworkspace/files/home/` or the repository. This plan is grounded strictly in the 7 existing documentation files in `docs/`.
+- **Binary availability & direct verification update:** `/sdcard/Download/Telegram/base.apk` (`31,825,781` B, SHA-256 `01f4e6c06b60a5226836c39ff1a757786061292370be20cd78e6817820c22384`) was located locally and decoded strictly into a scratch directory outside the Git repository using `apktool` (never copied or committed). It matches the audited baseline byte-for-byte. No separate unmodified official Play Store APK or second phone build is present for diffing.
 
 ---
 
@@ -125,8 +125,8 @@ The existing Kotlin/Compose reconstruction code in `app/` remains preserved as r
 
 | Prior Strategy Claim | Status Against Current `docs/` Evidence |
 | --- | --- |
-| Make Leanback optional (`required="false"`) | **Already satisfied** in the audited `base.apk` (`JIOTVPLUS_COMPLETE_APK_ANALYSIS.txt:146,554,729` — all 15 `<uses-feature>` entries are `required="false"`). Must be preserved on any repackage. |
-| Use existing phone-oriented `HomeScreen` when `smallestScreenWidthDp < 600` | **NOT FOUND in current static docs.** Neither `HomeScreen` nor `smallestScreenWidthDp` appears anywhere in `JIOTVPLUS_COMPLETE_APK_ANALYSIS.txt` (0 matches). Docs show `sw600dp` resource variants and diagonal classifier `J1.C0233a` (`<7"` → `ANDROID_PHONE`). Needs direct smali/APK inspection once the binary is present. |
+| Make Leanback optional (`required="false"`) | **Confirmed in decoded `AndroidManifest.xml:9`** — all 15 `<uses-feature>` entries are `android:required="false"`. `MainActivity` (`line 56`) handles `orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density`. Must be preserved on any repackage. |
+| Use existing phone-oriented `HomeScreen` when `smallestScreenWidthDp < 600` | **Partially confirmed in real smali:** `HomeScreen.kt` **does exist** inside `base.apk` (`smali_classes5/J1/Z7.smali:879` `HomeScreen.kt:74` and `smali_classes5/Y1/I.smali:230` `HomeScreen.kt:93`). However, `smallestScreenWidthDp` does **not** appear in `smali_classes5` (0 matches). Instead, `res/` has `sw600dp` / `w600dp-land` / `w320dp-land` resource qualifiers, and `smali_classes5/J1/a.smali` classifies `ANDROID_TV`, `ANDROID_TABLET`, and `ANDROID_PHONE` (lines `39, 209, 215, 270`). |
 | Preserve existing TV navigation for larger screens | **Sound design principle** — conditional layout routing should keep D-pad/TV navigation (`S2`, `O2`, `J3`, `M3`) intact for large screens. |
 | Do not modify backend/device classification (e.g., `J1.U5`) to force phone compatibility | **Confirmed.** `J1.U5` is the main ViewModel/state holder; backend platform mapping lives in `p061l0/p.j` and `AppBuildConfig.platformHeader`. Keep backend classification untouched. |
 
@@ -165,8 +165,8 @@ Implications:
 
 ## 8. Known Risks & Missing Evidence
 
-- **Missing binaries in workspace:** Neither `base.apk` nor the prior working phone build is present here.
-- **493 JADX decompilation errors:** Complex Compose lambdas/coroutines (including exact `HomeScreen` / `U5.D0` paths) require direct smali inspection once the APK is available.
+- **Unmodified Play Store APK absent:** `/sdcard/Download/Telegram/base.apk` matches the audited SHA-256 (`01f4e6c0...`) and confirms `A2.{QualityBoost, GestureController, GestureHudHide, ResizeReset}` directly in smali, including `QualityBoost.boostMeter` (`0xe4e1c0` = `15,000,000` bps) and `boostPlayer` (`0x7fffffff` caps). No unmodified vendor APK is available to diff for other changes inside `classes5.dex`.
+- **493 JADX decompilation errors:** Complex Compose lambdas/coroutines (including exact `U5.D0` paths) require targeted smali inspection.
 - **Zero runtime verification:** Live `/config/v1`, OTP exchange, App Check enforcement, `x-platform` acceptance, `DeviceStatusData.playbackAllowed`/`isJioNetwork`, token TTLs, full `algo` enum, Widevine L1/L3/HDCP policy, and `A2.*` runtime effects are all unverified.
 - **Current CI failure (separate from this plan):** Latest CI run **#50** on `analysis/deep-apk-flow` has **3 failing tests** in `RedirectValidatingHttpDataSourceTest.kt:31`.
 
