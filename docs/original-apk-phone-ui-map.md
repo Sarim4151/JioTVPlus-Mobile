@@ -52,11 +52,13 @@
 
 ## 4. Compose Navigation Entry Points & Key UI Classes
 
-| Role | Smali Path | Notes |
+| Role | Smali Path | Verified Source / Notes |
 | --- | --- | --- |
 | Root Compose lambda | `smali_classes5/J1/T0.smali` → `LA2/b` (`case 6`) | Mounted inside `MainActivity` `ComposeView` |
-| Main screen host & rails | `smali_classes5/J1/L9.smali` | Instantiates `LJ1/Z7` (`HomeScreen.kt:74`) and hosts `"ANDROID_TV"` layout branches |
-| Home screen composable lambdas | `smali_classes5/J1/Z7.smali`, `smali_classes5/Y1/I.smali` | Existing `HomeScreen.kt` lambdas to inspect for phone touch layout |
+| Main screen host & rails | `smali_classes5/J1/L9.smali` (`L9.j`, `L32120–L40099`) | Computes `v77` (`L34280–L34294`) and passes it to `H7.a` (`L38061, L38652`) and `P.a` (`L38802`) |
+| Player tabs composable | `smali_classes5/com/jio/jioplay/jiotvplustwo/composables/H7.smali` (`H7.a`) | `PlayerTabsContent.kt:237` (7,895 lines; receives `v77` as `p5`; internal callee flow unresolved) |
+| Cast detail overlay | `smali_classes5/com/jio/jioplay/jiotvplustwo/composables/P.smali` (`P.a`) | `CastDetailOverlay.kt:67` (5,053 lines; receives `v77` as `p2`, forwards to `composables/G.<init>`; internal flow unresolved) |
+| Home screen composable lambdas | `smali_classes5/J1/Z7.smali:879` (`HomeScreen.kt:74`), `smali_classes5/Y1/I.smali:230` (`HomeScreen.kt:93`) | `Z7` uses `LJ1/U5`, `CoroutineScope`, and `DrawerState` (`LD2/b`); `I` reads `State<Number>`, `State<LJ1/X0>`, `State<JioTvPlusConfig>`, and `LJ1/U5` |
 | Secondary Compose caller | `smali_classes5/a2/v.smali` | Also constructs `LJ1/Z7` (`line 1608`) |
 | Embedded preview player UI | `composables.N1` (`EmbeddedVideoPlayer.android.kt:206`) | Touch/layout sizing only; leave playback logic untouched |
 
