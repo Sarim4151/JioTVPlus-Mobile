@@ -1,39 +1,51 @@
 # JioTVPlus-Mobile
 
-An unofficial, phone-first Android reconstruction and modernization project based on structural analysis of an APK supplied by the project owner.
+An independent, phone-first Android streaming client inspired by the JioTV+ experience, built in **Kotlin** and **Jetpack Compose** with **AndroidX Media3**.
 
-> **Status: reconstruction scaffold.** This repository does not yet contain a complete replacement for the original application, its private backend, account system, DRM configuration, or production playback flows.
+> **Status: active modular Android implementation (backend-blocked for live service access).** The phone-first UI, core networking/storage layers, catalogue/EPG/search/favourites/settings repositories, authentication lifecycle, Media3 player architecture, URL host-policy validator, and JVM unit tests are implemented and CI-verified. Live JioTV+ backend authorization, independent-client OTP/App Check acceptance, and Widevine DRM licence acquisition remain unverified and are never bypassed.
 
-## Goals
+## Implemented Features
 
-- Replace TV-first navigation with a polished, responsive Android phone interface.
-- Preserve legitimate sign-in and playback only where the original service and account authorize it.
-- Use AndroidX Media3 for playback rather than reimplementing codecs or DRM.
-- Keep platform services and app logic in Kotlin; introduce other languages only if profiling proves a concrete need.
-- Build reproducibly with GitHub Actions.
+- **AMOLED dark phone-first UI** (`core/ui/theme/StreamTheme.kt`, `core/ui/components/CommonComponents.kt`) with 5-tab navigation (`Home`, `Live TV`, `Search`, `My List`, `Settings`).
+- **Live TV catalogue** (`feature/catalogue`): defensive `kotlinx.serialization` DTO parsing, `RemoteCatalogueRepository`, category filtering, loading/empty/error/retry states, and opt-in sanitized `DemoCatalogueFixtures` (explicitly labeled as non-live preview data).
+- **Electronic Programme Guide** (`feature/epg`): time-zone-aware `java.time` calculations (desugared for API 23+), current/upcoming slot detection, progress indicator, and modal channel schedule sheet.
+- **Search & discovery** (`feature/search`): channel/programme search, category and free-only filters, and deduplicated recent search history.
+- **Favourites & settings** (`feature/favourites`, `feature/settings`): reactive `StateFlow` persistence via `SharedPreferences` (Demo Preview toggle, 24-hour clock, Wi-Fi-only HD cap).
+- **Authentication architecture** (`feature/auth`): phone normalization/masking, OTP request/verify state machine, session expiry, sign-out, and Android Keystore-backed `EncryptedSharedPreferences` token storage (`core/storage/SecureTokenStore.kt`). Fails closed when no authorized backend is configured.
+- **Media3 player architecture** (`feature/player`): `PlayerAdapter` & `PlayerAdapterFactory` wired into `MainViewModel` with `AuthorizedStreamResolver` (`FAIL_CLOSED`), generation-guarded cancellation for rapid channel switching, `Media3PlayerAdapter` (`isConnected` tied strictly to `STATE_READY`, safe idempotent cleanup), `PlaybackUrlPolicy` (empty-by-default host allowlist), `PlaybackRedirectValidator` (per-hop validation including cross-host HTTPS, downgrades, loops, max hops), and `ValidatingHttpClient` (strict `200`/`206`/`416` range, overflow, and `Content-Range` consistency checks + cross-origin sensitive-header stripping).
 
-## Repository layout
+## Architecture
 
-- `app/` — Android application (Kotlin + Jetpack Compose).
-- `.github/workflows/android.yml` — CI build and APK artifact upload.
-- `docs/reverse-engineering.md` — evidence ledger and analysis boundaries.
+Pure Kotlin + Jetpack Compose + AndroidX Media3 (no Rust, Cargo, JNI, or NDK).
 
-## Build
+- `app/src/main/java/com/sarim/jiotvplus/mobile/AppContainer.kt` — manual dependency container.
+- `app/src/main/java/com/sarim/jiotvplus/mobile/MainViewModel.kt` — predictable `StateFlow` UI state & player lifecycle ownership.
+- `app/src/main/java/com/sarim/jiotvplus/mobile/core/{network,storage,ui}` — transport abstraction, host policy, encrypted/plain storage, AMOLED theme & shared components.
+- `app/src/main/java/com/sarim/jiotvplus/mobile/feature/{auth,catalogue,epg,search,favourites,player,settings}` — typed contracts, DTOs, repositories, state machines & Media3 adapter.
+- `app/src/main/java/com/sarim/jiotvplus/mobile/ui/screens/` — modular Compose screens (`Home`, `LiveAndEpg`, `Search`, `SavedAndSettings`, `Player`).
 
-Requirements: JDK 17, Android SDK, Android SDK Platform 35, and Android Build Tools 35.0.0.
+## Documentation
+
+- [`docs/implementation-status.md`](docs/implementation-status.md) — living status ledger (CI-verified, mocked, blocked, remaining work).
+- [`docs/evidence-reconciliation.md`](docs/evidence-reconciliation.md) — reconciled findings across all static docs, repackaging indicators, contradictions, and safe independent scope.
+- [`docs/JIOTVPLUS_COMPLETE_APK_ANALYSIS.txt`](docs/JIOTVPLUS_COMPLETE_APK_ANALYSIS.txt) — complete JADX + apktool static analysis report for the supplied APK.
+- [`docs/base-apk-audit.md`](docs/base-apk-audit.md) — consolidated original APK identity and static findings.
+- [`docs/reverse-engineering.md`](docs/reverse-engineering.md) — evidence ledger and analysis boundaries.
+- [`docs/authentication-flow.md`](docs/authentication-flow.md) — OTP, token exchange, session, and App Check evidence.
+- [`docs/catalogue-and-epg-flow.md`](docs/catalogue-and-epg-flow.md) — catalogue, search, guide, and Remote Config evidence.
+- [`docs/playback-flow.md`](docs/playback-flow.md) — playback request, Media3 player, and DRM evidence boundaries.
+- [`docs/mobile-implementation-architecture.md`](docs/mobile-implementation-architecture.md) — staged phone-first architecture plan.
+
+## Build & Tests
+
+Requirements: JDK 17, Android SDK Platform 35, Build Tools 35.0.0, Gradle 8.9.
 
 ```bash
-gradle :app:assembleDebug
+gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace
 ```
 
-## Legal and security boundaries
+GitHub Actions (`.github/workflows/android.yml`) runs unit tests and the debug build on pushes and pull requests, uploading both `unit-test-reports` and `JioTVPlus-Mobile-debug`.
 
-This is an independent, unofficial compatibility project. It does not include the supplied APK, extracted proprietary assets, signing keys, tokens, credentials, or copied proprietary source. Do not commit private service endpoints, DRM secrets, user data, or authentication material. Only use accounts and content you are authorized to access. Do not bypass access controls or DRM.
+## Legal and Security Boundaries
 
-## Current evidence
-
-The inspected APK contains five DEX files and strings identifying the JioTV+ package namespace, Jetpack Compose, AndroidX Media3 1.9.4, Retrofit, Ktor/OkHttp, Room, and an Android Leanback feature declaration. These are static indicators, not proof that all original features can be reproduced. See [reverse-engineering notes](docs/reverse-engineering.md).
-
-## CI
-
-Every push and pull request runs the Android debug build and uploads the APK as a workflow artifact. CI is a build check, not a guarantee that sign-in, service access, DRM, or live playback works.
+This is an independent, unofficial compatibility project. It does not contain the original APK, extracted proprietary assets, signing keys, tokens, credentials, or copied source code. `usesCleartextTraffic` is `false`, `network_security_config.xml` enforces HTTPS-only system trust anchors, and `PlaybackUrlPolicy` defaults to an empty authorized-host allowlist. Do not bypass authentication, App Check, subscriptions, or DRM.

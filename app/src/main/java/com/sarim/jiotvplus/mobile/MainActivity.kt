@@ -3,125 +3,216 @@ package com.sarim.jiotvplus.mobile
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sarim.jiotvplus.mobile.core.ui.theme.StreamColors
+import com.sarim.jiotvplus.mobile.core.ui.theme.StreamMobileTheme
+import com.sarim.jiotvplus.mobile.ui.screens.*
 
-private val Ink = Color(0xFF090B10)
-private val Panel = Color(0xFF171B24)
-private val Accent = Color(0xFFB8F36B)
+private enum class AppTab(val label: String, val icon: ImageVector) {
+    HOME("Home", Icons.Rounded.Home),
+    LIVE("Live TV", Icons.Rounded.LiveTv),
+    SEARCH("Search", Icons.Rounded.Search),
+    SAVED("My List", Icons.Rounded.Favorite),
+    SETTINGS("Settings", Icons.Rounded.Settings)
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { StreamMobileApp() }
+        val appContainer = (application as StreamMobileApplication).container
+        setContent {
+            StreamMobileTheme {
+                val viewModel: MainViewModel = viewModel(factory = MainViewModel.Factory(appContainer))
+                StreamMobileRoot(viewModel)
+            }
+        }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun StreamMobileApp() {
-    var selected by remember { mutableStateOf("Home") }
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            background = Ink, surface = Panel, primary = Accent,
-            onPrimary = Color(0xFF10140A), onBackground = Color(0xFFF4F5F7),
-            onSurface = Color(0xFFF4F5F7)
-        )
-    ) {
+private fun StreamMobileRoot(viewModel: MainViewModel) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var selectedTab by remember { mutableStateOf(AppTab.HOME) }
+
+    Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
-            containerColor = Ink,
+            containerColor = StreamColors.Ink,
             bottomBar = {
-                NavigationBar(containerColor = Color(0xFF11151D)) {
-                    listOf("Home", "Live", "Search", "My List").forEach { item ->
+                NavigationBar(
+                    containerColor = StreamColors.NavBar,
+                    contentColor = StreamColors.TextPrimary,
+                    tonalElevation = 0.dp
+                ) {
+                    AppTab.entries.forEach { tab ->
                         NavigationBarItem(
-                            selected = selected == item,
-                            onClick = { selected = item },
-                            icon = { Text(when (item) { "Home" -> "⌂"; "Live" -> "◉"; "Search" -> "⌕"; else -> "♡" }, fontSize = 20.sp) },
-                            label = { Text(item) },
+                            selected = selectedTab == tab,
+                            onClick = { selectedTab = tab },
+                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            label = { Text(tab.label, fontSize = 10.5.sp, maxLines = 1) },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Accent, selectedTextColor = Accent,
-                                indicatorColor = Color(0xFF27311C),
-                                unselectedIconColor = Color(0xFF89909D),
-                                unselectedTextColor = Color(0xFF89909D)
+                                selectedIconColor = StreamColors.Lime,
+                                selectedTextColor = StreamColors.Lime,
+                                indicatorColor = StreamColors.LimeSoft,
+                                unselectedIconColor = StreamColors.TextMuted,
+                                unselectedTextColor = StreamColors.TextMuted
                             )
                         )
                     }
                 }
             }
-        ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding)) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("STREAM", color = Accent, fontSize = 11.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Bold)
-                        Text(selected, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Surface(shape = RoundedCornerShape(50), color = Panel) {
-                        Text("S", modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp), color = Accent, fontWeight = FontWeight.Bold)
-                    }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .background(StreamColors.Ink)
+            ) {
+                StreamHeader(
+                    tab = selectedTab,
+                    demoActive = state.settings.demoPreviewEnabled,
+                    onOpenSettings = { selectedTab = AppTab.SETTINGS }
+                )
+                when (selectedTab) {
+                    AppTab.HOME -> HomeScreen(
+                        homeState = state.homeState,
+                        demoPreviewEnabled = state.settings.demoPreviewEnabled,
+                        onOpenLive = { selectedTab = AppTab.LIVE },
+                        onOpenSearch = { selectedTab = AppTab.SEARCH },
+                        onOpenSettings = { selectedTab = AppTab.SETTINGS },
+                        onChannelClick = viewModel::openPlayer,
+                        onRetry = viewModel::loadHome
+                    )
+                    AppTab.LIVE -> LiveScreen(
+                        channelsState = state.liveChannelsState,
+                        selectedCategory = state.selectedCategory,
+                        favouriteIds = state.favouriteIds,
+                        use24HourClock = state.settings.use24HourClock,
+                        onSelectCategory = viewModel::selectCategory,
+                        onToggleFavourite = viewModel::toggleFavourite,
+                        onOpenGuide = viewModel::openGuideForChannel,
+                        onPlayChannel = viewModel::openPlayer,
+                        onRetry = viewModel::loadLiveChannels
+                    )
+                    AppTab.SEARCH -> SearchScreen(
+                        query = state.searchQuery,
+                        filter = state.searchFilter,
+                        searchState = state.searchState,
+                        recentSearches = state.recentSearches,
+                        favouriteIds = state.favouriteIds,
+                        use24HourClock = state.settings.use24HourClock,
+                        onQueryChange = viewModel::updateSearchQuery,
+                        onFilterChange = viewModel::updateSearchFilter,
+                        onSubmitSearch = viewModel::submitSearch,
+                        onRemoveRecent = viewModel::removeRecentSearch,
+                        onClearRecent = viewModel::clearRecentSearches,
+                        onToggleFavourite = viewModel::toggleFavourite,
+                        onOpenGuide = viewModel::openGuideForChannel,
+                        onPlayChannel = viewModel::openPlayer
+                    )
+                    AppTab.SAVED -> SavedScreen(
+                        channelsState = state.liveChannelsState,
+                        favouriteIds = state.favouriteIds,
+                        use24HourClock = state.settings.use24HourClock,
+                        onToggleFavourite = viewModel::toggleFavourite,
+                        onOpenGuide = viewModel::openGuideForChannel,
+                        onPlayChannel = viewModel::openPlayer
+                    )
+                    AppTab.SETTINGS -> SettingsScreen(
+                        settings = state.settings,
+                        authState = state.authState,
+                        authMessage = state.authMessage,
+                        onToggleDemoPreview = viewModel::toggleDemoPreview,
+                        onUpdateSettings = viewModel::updateSettings,
+                        onRequestOtp = viewModel::requestOtp,
+                        onVerifyOtp = viewModel::verifyOtp,
+                        onSignOut = viewModel::signOut
+                    )
                 }
-                if (selected == "Home") HomeContent() else PlaceholderContent(selected)
             }
+        }
+
+        state.guideChannel?.let { channel ->
+            ModalBottomSheet(
+                onDismissRequest = viewModel::closeGuide,
+                containerColor = StreamColors.SurfaceLow
+            ) {
+                EpgSheetContent(
+                    channel = channel,
+                    guideState = state.guideState,
+                    use24HourClock = state.settings.use24HourClock,
+                    onClose = viewModel::closeGuide
+                )
+            }
+        }
+
+        state.activePlayerChannel?.let { channel ->
+            PlayerScreen(
+                channel = channel,
+                playerState = state.playerState,
+                playerAdapter = viewModel.currentPlayerAdapter(),
+                isPlayerConnected = state.isPlayerConnected,
+                audioTracks = state.audioTracks,
+                subtitleTracks = state.subtitleTracks,
+                onTogglePlayPause = viewModel::togglePlayPause,
+                onSelectTrack = viewModel::selectTrack,
+                onRetry = { viewModel.openPlayer(channel) },
+                onClose = viewModel::closePlayer
+            )
         }
     }
 }
 
 @Composable
-private fun HomeContent() {
-    Column(Modifier.fillMaxSize()) {
-        Box(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(220.dp)
-                .background(Brush.linearGradient(listOf(Color(0xFF354638), Color(0xFF17232B), Color(0xFF171B24))), RoundedCornerShape(26.dp))
-                .padding(20.dp),
-            contentAlignment = Alignment.BottomStart
+private fun StreamHeader(
+    tab: AppTab,
+    demoActive: Boolean,
+    onOpenSettings: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = if (demoActive) "STREAM • DEMO PREVIEW" else "STREAM",
+                color = if (demoActive) StreamColors.Teal else StreamColors.Lime,
+                style = MaterialTheme.typography.labelSmall
+            )
+            Text(
+                text = tab.label,
+                color = StreamColors.TextPrimary,
+                style = MaterialTheme.typography.headlineSmall
+            )
+        }
+        Surface(
+            onClick = onOpenSettings,
+            shape = CircleShape,
+            color = StreamColors.SurfaceHigh,
+            border = BorderStroke(1.dp, StreamColors.Line),
+            modifier = Modifier.size(40.dp)
         ) {
-            Column {
-                Text("YOUR NEXT WATCH", color = Accent, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                Text("Stories worth\nstaying in for.", fontSize = 29.sp, lineHeight = 33.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(14.dp))
-                Button(onClick = {}, colors = ButtonDefaults.buttonColors(containerColor = Accent), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)) {
-                    Text("Explore", color = Color(0xFF10140A), fontWeight = FontWeight.Bold)
-                }
+            Box(contentAlignment = Alignment.Center) {
+                Text("S", color = StreamColors.Lime, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
         }
-        Spacer(Modifier.height(24.dp))
-        Text("Pick up where you left off", modifier = Modifier.padding(horizontal = 20.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(12.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(listOf("Continue watching", "Recently played", "Your favourites")) { label ->
-                Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.width(230.dp).height(112.dp)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                        Text(label, color = Color(0xFFB7BECA), fontSize = 12.sp)
-                        Text("Content will appear here", color = Color.White, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-        Text("Discover", modifier = Modifier.padding(horizontal = 20.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        Text("Live channels, films and series will be connected after service/API compatibility is verified.",
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp), color = Color(0xFF9AA2AF), fontSize = 13.sp)
-    }
-}
-
-@Composable
-private fun PlaceholderContent(section: String) {
-    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Text("$section experience is being built.", color = Color(0xFFADB5C2), fontSize = 16.sp)
     }
 }

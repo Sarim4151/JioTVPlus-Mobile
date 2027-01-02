@@ -1,0 +1,1380 @@
+# JIOTV+ APK COMPLETE REVERSE ENGINEERING & TECHNICAL DOCUMENTATION
+
+Generated from static analysis of the supplied `base.apk` (`com.jio.media.jiotvplus` v6.0.10, versionCode 6010).
+- Analysis type: Evidence-based static reverse engineering only. **No runtime execution or traffic capture was performed.**
+- Integrity rule: The original APK was **NOT modified** and was not uploaded anywhere.
+- Redaction rule: All credential-like constants, API keys, signatures, feature codes, app keys, usergroup identifiers, and Firebase identifiers are **redacted** (`[REDACTED]`). No DRM, authentication, subscription, or device-restriction bypass techniques are included.
+- Confidence labels used throughout:
+  - **CONFIRMED** — Directly observed in decoded manifest, resources, DEX metadata, or decompiled Java source.
+  - **STRONG EVIDENCE** — Strongly supported by multiple static artifacts, though not observed executing at runtime.
+  - **INFERRED** — Reasonable architectural conclusion drawn from static structure/naming.
+  - **UNVERIFIED** — Cannot be established via static analysis alone (requires runtime testing or backend documentation).
+
+---
+
+## 1. PROJECT INFORMATION & EXECUTIVE SUMMARY
+
+| Field | Value | Confidence |
+| :--- | :--- | :--- |
+| Supplied Filename | `/sdcard/Download/Telegram/base.apk` | CONFIRMED |
+| File Size | `31,825,781` bytes (~30.35 MiB) | CONFIRMED |
+| SHA-256 | `01f4e6c06b60a5226836c39ff1a757786061292370be20cd78e6817820c22384` | CONFIRMED |
+| Package Name | `com.jio.media.jiotvplus` | CONFIRMED |
+| Version Name / Code | `6.0.10` / `6010` | CONFIRMED |
+| Application Label | `Jiotv+: LiveTV & OTT` (`res/values/strings.xml`) | CONFIRMED |
+| Build Flavor / Module | `composeApp_ATV_PRODRelease` (Kotlin `@Metadata` module name) | CONFIRMED |
+| Framework | **Kotlin Multiplatform (KMP) 2.2.0** + **Compose Multiplatform (CMP) 1.8.2** | CONFIRMED |
+| Gradle / AGP | Gradle `8.13` / Android Gradle Plugin `8.8.1` | CONFIRMED |
+| Git Revision (`version-control-info.textproto`) | `b7bd73cd10e65c2010ffb8d687d2f7c312aea3c2` | CONFIRMED |
+| minSdkVersion | `23` (Android 6.0) | CONFIRMED |
+| targetSdkVersion | `35` (Android 15) | CONFIRMED |
+| compileSdkVersion | `37` (`compileSdkVersionCodename="17"`) | CONFIRMED |
+| Supported ABIs | `arm64-v8a`, `armeabi-v7a` (no `x86` / `x86_64`) | CONFIRMED |
+| Java Source/Target | `17` (`kotlin-tooling-metadata.json`) | CONFIRMED |
+| Application Class | `com.jio.jioplay.jiotvplustwo.JioTvPlusApplication` | CONFIRMED |
+| Main Activity | `com.jio.jioplay.jiotvplustwo.MainActivity` | CONFIRMED |
+
+### Critical Forensic Finding: Repackaged / Non-Production-Signed APK
+The supplied `base.apk` exhibits **four concrete indicators** that it is **NOT** an unmodified Google Play / Reliance Jio production-signed build (**CONFIRMED**):
+1. **AOSP Test Key Signature**: `META-INF/CERT.RSA` is signed by the publicly known AOSP debug/test key (`CN=Android, EMAILADDRESS=android@android.com`, serial `936eacbe07f201df`, SHA-1 `61:ED:37:7E:85:D3:86:A8:DF:EE:6B:86:4B:D8:5B:0B:FA:A5:AF:81`, SHA-256 `A4:0D:A8:0A:59:D1:70:CA:A9:50:CF:15:C1:8C:45:4D:47:A3:9B:26:98:9D:8B:64:0E:CD:74:5B:A7:1B:F5:DC`, algorithm `SHA1withRSA` [weak]).
+2. **Mixed DEX Format Versions**: `classes.dex` through `classes4.dex` use magic `dex\n035`, whereas `classes5.dex` (which holds all `com.jio.jioplay.*` classes) uses magic `dex\n038`.
+3. **Injected / Unobfuscated Helper Classes in `A2/`**: Package `A2` contains unobfuscated classes `QualityBoost`, `GestureController`, `GestureHudHide`, and `ResizeReset` alongside R8-obfuscated classes (`A`, `B`, `C`, etc.).
+4. **Hook into Player Initialization**: `J1.X6.a()` (`PlayerManager.android.kt:170`) explicitly invokes `A2.QualityBoost.boostMeter(new DefaultBandwidthMeter.Builder(context))` (sets initial bitrate estimate to `15,000,000` bps) and `A2.QualityBoost.boostPlayer(exoPlayer)` (sets `maxVideoSize` and `maxVideoBitrate` to `Integer.MAX_VALUE`).
+
+---
+
+## 2. ANALYSIS TOOLS & LIMITATIONS
+
+- **Tools used**:
+  - `jadx` (Java 17, `-Xmx3g`, `--no-res --threads-count 4`): Decompiled **26,184** top-level/merged compilation units across all 5 DEX files. Result: `ERROR - finished with errors, count: 493` (exit code `3`).
+  - `apktool 3.0.3` (`-f -s`): Decoded `AndroidManifest.xml`, `resources.arsc`, `res/xml/*`, `res/values/*`, `res/layout/*`, and extracted `assets/` and `lib/`.
+  - Python 3 binary DEX header & string-table parser: Indexed all **42,734** DEX class definitions (including inner classes and `$$serializer` classes) directly from the raw DEX files.
+  - `readelf`, `file`, `keytool`, `sha256sum`, `unzip`.
+- **Limitations**:
+  - R8/ProGuard obfuscated most non-model classes under `composables/`, `J1/`, `L1/`, `n2/`, `o2/`, `p061l0/`, `p115w2/`, `p125y2/`, etc. Kotlin `@Metadata` annotations and `SourceDebugExtension`/trace strings (`ComposerKt.traceEventStart("... (File.kt:line)")`) recover many original filenames and model field names, but not all method names.
+  - 493 JADX decompilation errors occurred (primarily complex Compose lambdas, restored string switches, and synthetic coroutine state machines). Some methods show `Method dump skipped` comments; raw bytecode/smali was not re-read for every failing method.
+  - Static analysis cannot observe server responses, dynamic feature flags fetched from Firebase Remote Config or `/config/v1`, or live DRM license exchanges.
+
+---
+
+## 3. APK INTEGRITY, DEX & ARCHIVE INVENTORY
+
+### 3.1 DEX Files (All 5 Examined)
+
+| File | Magic | Uncompressed (B) | Compressed (B) | Class Defs | Method IDs | String IDs | Primary Contents |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| `classes.dex` | `dex\n035` | 21,462,456 | 6,652,573 | 19,038 | 65,476 | 83,355 | Jetpack Compose (`material`, `foundation`, `ui`, `material3`, `runtime`, `animation`) — 18,280 classes; AndroidX AppCompat/Activity/Browser; support-v4 |
+| `classes2.dex` | `dex\n035` | 593,088 | 252,711 | 605 | 5,854 | 3,171 | Core Library Desugaring (`j$.util` 421, `j$.time` 145, `java.util` 36, `j$.com`/`lang`/`sun`) |
+| `classes3.dex` | `dex\n035` | 9,389,868 | 3,819,098 | 8,132 | 64,559 | 66,207 | `androidx.media3` (2,983 classes), `androidx.compose` (1,451), `com.google` (1,252), `androidx.core` (193), `com.jio` (170), `androidx.work` (148) |
+| `classes4.dex` | `dex\n035` | 8,073,960 | 2,937,561 | 7,150 | 65,151 | 51,196 | `com.google` (6,705 — Firebase, GMS, Tink/Crypto, Guava, Gson), `com.jio` (445 — mostly `com.jio.jioads`) |
+| `classes5.dex` | `dex\n038` | 13,981,708 | 3,964,866 | 7,809 | 47,331 | 43,827 | **Main app code**: `com.jio.jioplay.*` (1,359), `io.ktor` (1,532), `io.github.jan.supabase` (619), `okhttp3.internal` (216), `kotlinx.coroutines` (134), `A2`/`J1`/`L1`/`y2`/`w2` |
+| **TOTAL** | — | **53,501,080** | **17,626,809** | **42,734** | **248,371** | **247,756** | 2,679 classes in `com.jio.*` / `io.github.jan.supabase.*` |
+
+- **Embedded APKs / secondary DEX / dynamic code**: **0** embedded `.apk`/`.jar`/`.zip` files inside `base.apk`. (**CONFIRMED**)
+
+### 3.2 ZIP / Archive Entry Inventory Summary
+- Total ZIP entries: **1,294**
+- Top-level directory breakdown:
+  - `res/`: **932** entries
+  - `META-INF/`: **174** entries (includes 101 `.version` files, 52 `.kotlin_module` files, signing files `CERT.RSA`/`CERT.SF`/`MANIFEST.MF`, `services/*`, `version-control-info.textproto`, `app-metadata.properties`)
+  - `assets/`: **148** entries
+  - `<root>`: **28** entries (`AndroidManifest.xml`, `resources.arsc`, 5 `.dex`, `DebugProbesKt.bin`, `client_analytics.proto`, `kotlin-tooling-metadata.json`, 18 Firebase/Play Services `.properties`)
+  - `kotlin/`: **8** entries (`.kotlin_builtins`)
+  - `lib/`: **2** entries
+  - `okhttp3/`: **2** entries (`publicsuffixes.gz`, etc.)
+- By extension: `.xml` (956), `.version` (101), `.png` (82), `.kotlin_module` (52), `.webp` (24), `.properties` (19), `.ttf` (13), `.kotlin_builtins` (8), `.txt` (6), `.dex` (5), `.json` (3), `.so` (2), `.mf` (2), `.arsc` (1), `.js` (1), `.cvr` (1), `.prof` (1), `.profm` (1), `.proto` (1), `.bin` (1), `.md` (1), service loader files (4).
+
+### 3.3 Native Libraries (`.so`)
+
+| Path | Size (B) | Architecture | NDK Build | NEEDED Libraries | Purpose |
+| :--- | ---: | :--- | :--- | :--- | :--- |
+| `lib/arm64-v8a/libandroidx.graphics.path.so` | 10,096 | ELF64 arm64, stripped, Android 21 | NDK r25c (9519653) | `libm.so`, `libdl.so`, `libc.so` | Standard AndroidX Graphics Path library |
+| `lib/armeabi-v7a/libandroidx.graphics.path.so` | 7,252 | ELF32 arm EABI5 soft-float, stripped, Android 21 | NDK r25c (9519653) | `libm.so`, `libdl.so`, `libc.so` | Standard AndroidX Graphics Path library |
+
+- **No custom native/JNI/NDK code exists.** Neither Widevine nor networking uses custom `.so` binaries. (**CONFIRMED**)
+
+### 3.4 Bundled Assets, Fonts, JSON & Animations
+- `assets/TargetingValidator.js` (9,265 B, 199 lines): JioAds targeting validator script (`v1.1.0`), checks `typeof tvjsInterface === 'object'`.
+- `assets/md.json` (18,118 B): Bundled JSON config/metadata envelope (`errors`, `result: { asi, config: { csl, ls, ae, te, loc } }`, `statusCode`, `success`).
+- `assets/dexopt/baseline.prof` and `baseline.profm`: ART baseline profiles.
+- `assets/composeResources/jiotvplus2.composeapp.generated.resources/`:
+  - `drawable/`: **136** XML/PNG/WebP drawables (listed in Section 11).
+  - `font/`: **6** `jiotype_*.ttf` weights (`black`, `bold`, `light`, `light_italic`, `medium`, `medium_italic`; ~342–345 KB each) + `jiotype_font.xml`.
+  - `values/strings.commonMain.cvr` (2,161 B): Base64-encoded Compose Multiplatform string resources (23 strings covering subscription QR, free trial, upgrade plan, and payment status).
+- `res/font/`: **5** `jiotype_*.ttf` weights (`bold`, `light`, `lightitalic`, `medium`, `mediumitalic`; ~352–355 KB each), `icomoon.ttf` (1,296 B), `roboto_medium_numbers.ttf` (3,316 B).
+- `res/raw/sse_search_icon.json` (3,245 B): Lottie animation for SSE search UI.
+- `kotlin-tooling-metadata.json` (1,911 B): Confirms KMP 2.2.0 targets: `KotlinAndroidTarget` (JVM 17), `ios_arm64`, `ios_simulator_arm64`, `ios_x64`, `KotlinMetadataTarget`, `KotlinJsIrTarget` (browser).
+
+### 3.5 Unusual, Suspicious, or Duplicated Files
+- **55 duplicate groups** by `(CRC, size)`:
+  - `res/drawable/img_jiotv_plus_banner.png` == `res/mipmap-xxxhdpi/img_jiotv_plus_banner.png` (74,681 B)
+  - `res/drawable/app_icon.png` == `res/mipmap-xxxhdpi/app_icon.png` (37,064 B)
+  - `assets/.../drawable/ic_settings_parental.xml` == `ic_settings_privacy.xml` (1,987 B, CRC `be3b4902`)
+  - `res/layout/digital_tv_embedded_player_view.xml` == `res/layout/trailer_player_view.xml` (624 B, CRC `ea70f75f`)
+  - `res/layout/media3_notification_template_lines_media.xml` == `notification_template_lines_media.xml` (2,872 B)
+  - `jiotype_*.ttf` duplicated with slightly different byte sizes between `assets/.../font/` and `res/font/` (~3.8 MB combined).
+- **Unusually placed resource**: `res/xml/style.xml` (duplicate legacy Holo themes placed in `res/xml/` instead of `res/values/`).
+- **Leftover dev composable**: `com/jio/jioplay/jiotvplustwo/composables/Wc.java` (`TestingCorousel.kt:83`) embeds hardcoded third-party placeholder URLs (`img.sanishtech.com`, `pic*.iqiyipic.com`, `drive.google.com`, `kommodo.ai`).
+- **Unused bundled SDK**: `io.github.jan.supabase.*` (619 classes + `SupabaseInitializer` in manifest) — no app-owned code creates a `SupabaseClient`.
+- **Exposed git commit**: `META-INF/version-control-info.textproto` embeds commit hash `b7bd73cd10e65c2010ffb8d687d2f7c312aea3c2`.
+
+---
+
+## 4. MANIFEST & ANDROID FRAMEWORK ANALYSIS
+
+Source: decoded `apktool_out/AndroidManifest.xml` (197 lines). (**CONFIRMED**)
+
+### 4.1 Permissions
+| Permission | Type / Protection | Purpose / Risk |
+| :--- | :--- | :--- |
+| `android.permission.INTERNET` | normal | Network APIs & streaming |
+| `android.permission.ACCESS_NETWORK_STATE` | normal | Connectivity checks |
+| `android.permission.ACCESS_WIFI_STATE` | normal | Wi-Fi / JioFiber detection |
+| `android.permission.WAKE_LOCK` | normal | Keep CPU awake during playback/work |
+| `android.permission.RECEIVE_BOOT_COMPLETED` | normal | WorkManager rescheduling |
+| `android.permission.FOREGROUND_SERVICE` | normal | WorkManager `SystemForegroundService` |
+| `android.permission.RECORD_AUDIO` | **dangerous (runtime)** | Voice search mic (`jio_search_mic`, `ic_write_review_mic`) |
+| `com.google.android.gms.permission.AD_ID` | normal | Advertising ID for JioAds / Firebase Analytics |
+| `android.permission.ACCESS_ADSERVICES_ATTRIBUTION` | normal | Android Privacy Sandbox AdServices |
+| `android.permission.ACCESS_ADSERVICES_AD_ID` | normal | Android Privacy Sandbox Ad ID |
+| `com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE` | normal | Install referrer attribution |
+| `com.jio.stbpushservice.SubscriberIdProvider2.permRead` | custom/STB | Read subscriber ID from Jio STB push service provider |
+| `com.jio.media.jiotvplus.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | **signature** | Auto-generated AndroidX receiver protection |
+
+### 4.2 Features, Screen Support & `<queries>`
+- **All 15 `<uses-feature>` entries have `android:required="false"`**:
+  `android.software.leanback`, `android.hardware.touchscreen`, `android.hardware.faketouch`, `android.hardware.microphone`, `android.hardware.bluetooth`, `android.hardware.location`, `android.hardware.location.network`, `android.hardware.location.gps`, `android.hardware.telephony`, `android.hardware.screen.portrait`, `android.hardware.nfc`, `android.hardware.camera`, `android.hardware.sensor`, `android.hardware.wifi`, `android.hardware.ethernet`.
+- `<supports-screens>`: `anyDensity="true"`, `smallScreens="true"`, `normalScreens="true"`, `largeScreens="true"`, `xlargeScreens="true"`.
+- `<queries>`:
+  - `MAIN`/`LAUNCHER` and `MAIN`/`LEANBACK_LAUNCHER` intents
+  - `android.speech.RecognitionService`
+  - Package `com.media.jio.sso.stb` (STB SSO Binder service)
+  - Provider authority `com.jio.stbpushservice.SubscriberIdProvider2`
+  - `ACTION_VIEW` with scheme `app`
+
+### 4.3 `<application>` Attributes & Security Flags
+- `android:name="com.jio.jioplay.jiotvplustwo.JioTvPlusApplication"`
+- `android:allowBackup="false"` (**good**: prevents ADB/cloud backup of prefs)
+- `android:usesCleartextTraffic="true"` (**risk**: allows plain HTTP globally)
+- **No `android:networkSecurityConfig`**, **no `android:dataExtractionRules`**, **no `android:fullBackupContent`**.
+- `android:extractNativeLibs="false"`, `android:hardwareAccelerated="true"`, `android:largeHeap="true"`, `android:supportsRtl="true"`, `android:theme="@style/darkTheme"`, `android:banner="@mipmap/img_jiotv_plus_banner"`, `android:icon="@mipmap/app_icon"`, `android:roundIcon="@mipmap/ic_launcher_jp_round"`.
+- `<profileable android:shell="true"/>` (allows shell profiling/Perfetto on release builds).
+
+### 4.4 Complete Component Inventory
+
+| Component | Type | Exported | Permission | Intent Filters / Notes |
+| :--- | :--- | :---: | :--- | :--- |
+| `com.jio.jioplay.jiotvplustwo.MainActivity` | Activity | **true** | none | `launchMode="singleTask"`, `configChanges="keyboard\|keyboardHidden\|navigation\|orientation\|screenLayout\|uiMode\|screenSize\|smallestScreenSize\|density"`. Filters: (1) `MAIN`+`LAUNCHER`, (2) `MAIN`+`SEARCH`+`LEANBACK_LAUNCHER`, (3) `com.jio.jioplay.jiotvplustwo.ACTION_SHOW_COMPOSE_HOME`, (4) `VIEW` scheme `jiotvplus://`, (5) `VIEW` scheme `app://` hosts: `open.jiotvplus`, `open.epg`, `open.category`, `open.section`, `open.settings`. |
+| `com.jio.jioplay.jiotvplustwo.receiver.GlobalSearchVoiceReceiver` | Receiver | **true** | **none** | Action `com.jio.jioplay.jiotvplustwo.GLOBAL_SEARCH`. Reads `SEARCH_KEY`, launches `jiotvplus://voice_search/<encoded>` scoped to own package. **Security note**: any app can trigger voice search intents. |
+| `com.jio.jioads.interstitial.InterstitialActivity` | Activity | (implicit) | none | JioAds fullscreen interstitial (`@style/JIOTheme.AppCompat.Fullscreen`). |
+| `com.jio.jioads.webviewhandler.InAppWebView` | Activity | (implicit) | none | JioAds in-app WebView (`Theme.NoTitleBar.Fullscreen`). |
+| `com.google.android.gms.common.api.GoogleApiActivity` | Activity | false | none | GMS resolution helper. |
+| `com.google.firebase.components.ComponentDiscoveryService` | Service | false | none | 18 Firebase `ComponentRegistrar` meta-data entries (Remote Config, Analytics, Crashlytics, Sessions, Installations, App Check + Play Integrity, ABT, DataTransport). |
+| `com.google.firebase.sessions.SessionLifecycleService` | Service | false | none | Firebase Sessions lifecycle. |
+| `com.google.android.gms.measurement.AppMeasurementReceiver` / `Service` / `JobService` | Recv/Svc | false | `BIND_JOB_SERVICE` | Firebase Analytics measurement. |
+| `com.google.firebase.provider.FirebaseInitProvider` | Provider | false | none | `initOrder="100"`, `directBootAware="true"`. |
+| `androidx.startup.InitializationProvider` | Provider | false | none | Initializes: `SupabaseInitializer` (**unused**), `WorkManagerInitializer`, `EmojiCompatInitializer`, `ProcessLifecycleInitializer`, `SettingsInitializer`, `ProfileInstallerInitializer`. |
+| `androidx.work.impl.background.systemalarm.SystemAlarmService` | Service | false | none | Disabled by default (`enable_system_alarm_service_default=false`). |
+| `androidx.work.impl.background.systemjob.SystemJobService` | Service | true | `BIND_JOB_SERVICE` | WorkManager JobScheduler entry. |
+| `androidx.work.impl.foreground.SystemForegroundService` | Service | false | none | WorkManager foreground service. |
+| WorkManager Constraint/Reschedule/Diagnostics Receivers | Receivers | false (`DiagnosticsReceiver`: true w/ `DUMP`) | `DUMP` (diag) | Standard WorkManager internals. |
+| `androidx.room.MultiInstanceInvalidationService` | Service | false | none | Room multi-instance invalidation (used by `analyticslib`). |
+| `org.jetbrains.compose.resources.AndroidContextProvider` | Provider | false | none | Compose Multiplatform resource context bridge. |
+| `com.google.android.datatransport.runtime.*` | Svc/Recv | false | `BIND_JOB_SERVICE` | Google DataTransport CCT backend. |
+| `androidx.profileinstaller.ProfileInstallReceiver` | Receiver | true | `DUMP` | ART baseline profile installation. |
+
+- **Notifications / MediaSession / PiP**: No app-owned `MediaSessionService`, `MediaLibraryService`, or `supportsPictureInPicture="true"` attribute is declared in `AndroidManifest.xml`. (**CONFIRMED**)
+
+---
+
+## 5. COMPLETE DEX ARCHITECTURE & CLASS HIERARCHY
+
+All `com.jio.jioplay.jiotvplustwo.*` classes (**1,359** class definitions including inner/`$$serializer` classes) reside in **`classes5.dex`**.
+
+### 5.1 Package & Class Breakdown
+| Package | Class Count | Responsibility |
+| :--- | ---: | :--- |
+| `com.jio.jioplay.jiotvplustwo` (root) | 23 | `JioTvPlusApplication`, `MainActivity`, `DataBinderMapperImpl`, `Channel`, `ChannelListResponse`, `Product`, `Profile`, `ProfileSelectionConfig`, `Todo`, `UITemplate` |
+| `...appcheck` | 1 | `AppCheckInitializer` (Firebase App Check + Play Integrity) |
+| `...auth` | 6 | `RefreshTokenData`, `RefreshTokenResponse` (+ serializers/companions) |
+| `...ads` | 2 | `MidRollAdManager$initAndCacheAd$1`, `PreRollAdManager$playPreRollAd$1` |
+| `...config` | 18 | `AppBuildConfig`, `EnvironmentConfig`, `RemoteConfigManager`, `RemoteConfigHelper`, `RemoteConfigKeys`, `RemoteConfigModel`, `RailLayoutConfig`, `Pages`, `PageConfig`, `RailConfig`, `RailType`, `CarousalType`, `CarouselTypeProvider_androidKt` |
+| `...devicesecurity` | 9 | `DeviceStatusData`, `DeviceStatusResponse`, `RemoveDeviceResponse` |
+| `...epg.model` | 27 | `EpgProgramModel`, `EpgResponse`, `EpgFilterItem`, `EpgFilterResponse`, `EpgFiltersData`, `SavedEpgFilterState`, `TvGuideCuratedItem`, `TvGuideFilterResponse`, `TvGuideFiltersData` |
+| `...models` | 484 | All request/response `@Serializable` models (detailed in Section 8) |
+| `...receiver` | 1 | `GlobalSearchVoiceReceiver` |
+| `...sso` | 4 | `SsoLoginData`, `sso.a` (STB AIDL Binder client for `com.media.jio.sso.stb`) |
+| `...composables` | 783 | Compose Multiplatform UI screens, player (`N1`, `C2131r5`), WebView (`AbstractC1982h5`), leftover `Wc` (`TestingCorousel.kt`) |
+| `com.jio.media.analyticslib` | 33 | Jio Media Analytics SDK + 3 Room DBs |
+| `com.jio.jioads` | 615 | JioAds SDK |
+| `com.jio.retargeting` | 46 | JioAds Retargeting SDK |
+| `com.jio.unity` | 7 | Bundled JioAds Unity plugin bridge (likely unused) |
+| `J1` (obfuscated core) | — | **`C0401p2`** (Ktor API client, 41 methods), **`C0412q2`** (`HttpSend` interceptor), **`AbstractC0422r2`** (JSON/error pipeline), **`U5`** (Main ViewModel/state holder), **`X6`** (`PlayerManager.android.kt`), **`C0233a`** (device classifier), **`R9`** (global ViewModel/deep-link bus), **`T0`** (root Compose entry) |
+| `L1` (obfuscated analytics) | — | **`R0`** (analytics event dispatcher: `p`, `q`, `v`, `z`, `m`), **`C0521a`** (runtime session/user globals) |
+| `p125y2` (obfuscated player/DRM) | — | **`C2927k`** (`BaseMediaSource` & Widevine factory), **`q`** (Nagra/NV-Auth `MediaDrmCallback`), **`r`** (Vualto `MediaDrmCallback`), **`t`** (custom `DashManifestParser`), **`C2922f`** (DRM retry policy), **`n`** (`SimpleCache` 96 MB LRU for trailers), **`C2925i`** (DeviceInfo DTO), **`AbstractC2921e`** (classic vs modern mode flag) |
+| `p028e2` (obfuscated HTTP/pinning) | — | **`c`** (SPKI SHA-256 certificate pinning helper), **`d`** (Media3 `HttpDataSource.Factory` wrapper), **`b`** (DataSource wrapper) |
+| `n2` / `o2` / `p041h2` | — | Runtime config store (`n2.d` allowlist regex, `n2.f` `RuntimePaths`, `o2.b` cached config, `h2.a` env provider) |
+| `p115w2` | — | `b` (`SharedPreferences` `"jiotv_plus_prefs"` wrapper) |
+| `p061l0` | — | `D` (app Context + `default_KID`), `i` (prefs singleton), `p` (DeviceInfo builder — **phone bug!**) |
+| `A2` | — | Obfuscated helpers + **injected repackaging helpers**: `QualityBoost`, `GestureController`, `GestureHudHide`, `ResizeReset` |
+
+### 5.2 Application Startup Sequence (`JioTvPlusApplication.onCreate()`)
+Source: `classes5.dex`, `com/jio/jioplay/jiotvplustwo/JioTvPlusApplication.java`. (**CONFIRMED**)
+1. `super.onCreate()` (Hilt/generated base `J1.AbstractApplicationC0356l1`).
+2. Sets `p061l0.D.f27269a = getApplicationContext()`.
+3. Calls `AppCheckInitializer.INSTANCE.initialize(this, isDebug = false)` -> `FirebaseApp.initializeApp(context)` -> `PlayIntegrityAppCheckProviderFactory.getInstance()`.
+4. Enables Crashlytics (`setCrashlyticsCollectionEnabled(true)`), logs `"app_onCreate"`, sets custom keys: `flavor="ATV_PROD"`, `buildType="release"`, `versionName="6.0.10"`, `versionCode=6010`, `platform` (`"STB"` / `"AFS"` / `"ATV"`), `deviceModel`, `deviceManufacturer`.
+5. Initializes `RemoteConfigManager.INSTANCE.initialize(false)` (300s min fetch interval, 15s timeout, real-time update listener) and triggers `fetchAndActivate(...)`.
+6. Initializes device classifier `M0.b.f5470b = new C0233a(appContext, Build.VERSION.RELEASE)`.
+7. Sets context globals `p061l0.p.f27322b`, `p063l3.e.f27426d`, `AbstractC2773d.f27276a`.
+8. Opens `SharedPreferences("jiotv_plus_prefs", MODE_PRIVATE)`. Checks `"__cached_env_name"`; if changed, clears cached `JioTvPlusConfig` and updates `"__cached_env_name"`.
+9. Loads cached `JioTvPlusConfig` (if present) into `n2.d` (updates `RuntimePaths` with regex-validated dynamic base URLs).
+10. Initializes `p061l0.i.f27295b = new p115w2.b(new F0.d(sharedPreferences, 4))`.
+11. Registers `ProcessLifecycleOwner` exit observer (`J1.C0455u2`).
+12. Registers Coil 3 `SingletonImageLoader` with `SvgDecoder.Factory`, memory & disk caches enabled, `crossfade(false)`.
+13. Launches background coroutine `J1.C0476w2` on `applicationScope` (`Dispatchers.Default` + SupervisorJob) which calls `JioTvPlusApplication.a(this)` to restore `"verify_otp_response"`, set Crashlytics user keys, and initialize `AnalyticsLib` with `https://collect.media.jio.com/postdata/`, `enableLogging(true)`, appId `[REDACTED]`.
+
+### 5.3 `MainActivity` Lifecycle, Deep Links & Remote Control Handling
+Source: `classes5.dex`, `com/jio/jioplay/jiotvplustwo/MainActivity.java`. (**CONFIRMED**)
+- Extends `androidx.activity.ComponentActivity` (`androidx.activity.o`).
+- Sets `CookieHandler.setDefault(new CookieManager())`.
+- Configures edge-to-edge (`androidx.activity.v`/`u`/`t`/`s`/`r` depending on API level).
+- **Orientation**: `setRequestedOrientation(q.N(A.K().f3335b, "ANDROID_TV", true) ? 0 /* LANDSCAPE */ : -1 /* UNSPECIFIED */)`.
+- Hosts Compose root `J1.T0.f2766a` inside a `ComposeView`.
+- **Deep links** (`MainActivity.a(Intent)`):
+  - `ACTION_SEARCH` -> extra `"query"` -> emits `p032f2.e(query)` to `R9.f2703e`.
+  - `ACTION_VIEW` for schemes `jiotvplus://` or `app://`:
+    - `open.section?sectionId=...` -> `p032f2.f(sectionId)`
+    - `open.epg` -> `p032f2.c`
+    - `open.jiotvplus` -> `p032f2.d`
+    - `voice_search/<query>` -> `p032f2.e(query)`
+    - `open.category?categoryId=...&name=...` -> `p032f2.a(categoryId, name)`
+    - `open.settings` -> `p032f2.g`
+    - Fallback for `app://` hosts: `p032f2.b(host, type, source)`.
+- **TV Remote Keys** (`dispatchKeyEvent`):
+  - Digit keys `0–9` (both top row `7–16` and numpad `144–153`) -> `viewModel.S2(digit)` (direct channel number entry).
+  - `KEYCODE_CHANNEL_UP (166)` / `KEYCODE_CHANNEL_DOWN (167)` -> throttled at `400 ms` -> `viewModel.O2(+1 / -1)`.
+  - `KEYCODE_PROG_RED (183)` -> triggers `J3()` (classic mode) or `M3(u5, 3)` (modern mode).
+- `onResume()`: triggers `RemoteConfigManager.fetchAndActivate(...)`, `viewModel.i0()`, resumes embedded preview `N1.f20662a`.
+- `onStop()`: logs `"activity_stop"` (if not config change), calls `X6.f3245a.c()` (pause/cleanup player), pauses `N1.f20662a`.
+- `onDestroy()`: logs `"activity_destroy"`.
+
+---
+
+## 6. AUTHENTICATION & ACCOUNT SYSTEM
+
+All auth requests reside in `J1.C0401p2` (`classes5.dex`). Secrets/keys are redacted.
+
+### 6.1 OTP Login Flow (Phone / Subscriber Number Entry)
+1. **Send OTP** — `C0401p2.g0(...)` (**CONFIRMED**):
+   - `POST {authUrl}/stbotplogin/sendotp` (`authUrl = https://tv.media.jio.com/apis/v3.2`)
+   - Headers: `app-name`, `appkey` (`[REDACTED]`), `camid`, `channel_id`, `deviceId`, `devicetype`, `dm`, `identifierid`, `isott`, `langid`, `languageId`, `lbcookie`, `m-rating`, `number`, `os`, `osVersion`, `ssotoken`, `subscriberId`, `uniqueId`, `userId`, `usergroup` (`[REDACTED]`), `versionCode`, `x-api-key` (`[REDACTED]`), `x-platform`.
+   - Response: `SendOtpResponse` (`code`, `identifier`, `message`, `fttxIds[]`, `mobilenumber`). Note `fttxIds` allows multi-account selection for JioFiber/AirFiber users.
+2. **Verify OTP** — `C0401p2.k0(...)` (**CONFIRMED**):
+   - `POST {authUrl}/stbotplogin/verifyotp`
+   - Request body: `VerifyOtpRequest { deviceInfo { consumptionDeviceName, info { androidId, platform { type, name } } }, identifier, otp, rememberUser, upgradeAuth }`.
+   - Response: `VerifyOtpResponse` (`code`, `jToken`, `lbCookie`, `packageMapping[]`, `sessionAttributes { otpValidatedDate, passwordExpiry, profile, user }`, `ssoLevel`, `ssoToken`).
+   - Error normalization: `AbstractC0422r2.a(statusCode, body)` checks JSON keys `errormsg`, `message`, `error_description`, `error`. Maps 400/401 -> "Invalid OTP", 403 -> "Session expired", 429 -> "Too many attempts", 5xx -> "Server error".
+3. **Token Exchange** — `C0401p2.h(...)` (**CONFIRMED**):
+   - `POST {userServiceUrl}/loginotp/exchangetoken` (`userServiceUrl = https://jiotvapi.media.jio.com/userservice/apis/v1`)
+   - Headers: `appname`, `deviceid`, `devicetype`, `os`, `persistentRefreshToken`, `ssotoken`, `subscriberid`, `x-platform`.
+   - Response: `JioTvPlusExchangeTokenResponse { authToken, name, refreshToken, subscriberId, userId, phoneNumber }`.
+
+### 6.2 Token Refresh Flows
+- **Access Token Refresh** — `C0401p2.W(...)` (**CONFIRMED**):
+  - `POST {tokenServiceUrl}/v2/refreshtoken` (`tokenServiceUrl = https://auth.media.jio.com/tokenservice/apis/`)
+  - Headers: `accesstoken`, `devicetype`, `os`, `x-platform`.
+  - Response: raw `String` (parsed to `RefreshTokenResponse { code, message, data: { authToken } }`).
+- **SSO Token Refresh** — `C0401p2.X(...)` (**CONFIRMED**):
+  - `POST {parentalOtpUrl}/refreshtoken` (`parentalOtpUrl = https://auth.media.jio.com/idamservice/apis/v1`)
+  - Headers: `app-name`, `ssoToken`, `x-api-key` (`[REDACTED]`), `x-appname`, `x-platform`.
+  - Request body: `SsoRefreshRequest { deviceInfo { consumptionDeviceName, info, jToken } }`.
+  - Response: `SsoTokenRefreshResponse { authToken, code, lbCookie, message, ssoLevel, ssoToken }`.
+
+### 6.3 STB SSO Binder IPC (TV-Only)
+- Class: `com.jio.jioplay.jiotvplustwo.sso.a` (**CONFIRMED**).
+- Binds to package `com.media.jio.sso.stb`, action `"service.sso"`, AIDL interface `I2.c`.
+- Reads JSON string into `SsoLoginData { name, username, subscriberId, uniqueId, ssoToken, mobileNumber, lbCookie, jToken }`.
+- Fallback launcher `c()` opens `Intent(ACTION_VIEW, "app://open.sso.app")`.
+- **Phone note**: `com.media.jio.sso.stb` only exists on Jio STB firmware.
+
+### 6.4 Device Management & Integrity
+- **Check Device Status**: `GET {userSpecificBase}/user/v2/checkdevicestatus` (`C0401p2.e`) -> `DeviceStatusResponse { code, message, data: { isJioNetwork, playbackAllowed } }`.
+- **Remove Device**: `DELETE/POST {userSpecificBase}/user/v2/addon/removedevice` (`C0401p2.Y`) -> `RemoveDeviceResponse { code, message }`.
+- **App Check & Play Integrity**: `AppCheckInitializer` installs `PlayIntegrityAppCheckProviderFactory` in release builds (debug build reflectively checks `DebugAppCheckProviderFactory`).
+- **Firebase Auth / Supabase Auth**: Supabase Auth (`io.github.jan.supabase.auth`) is **bundled in DEX/manifest but NOT used by app-owned code** (**STRONG EVIDENCE**).
+
+### 6.5 Session Persistence
+Stored in **unencrypted** `SharedPreferences("jiotv_plus_prefs", MODE_PRIVATE)` via `p115w2.b`:
+- `"verify_otp_response"` (full JSON string — contains PII/tokens!)
+- `"exchange_token_response"` (JSON string)
+- `"access_token"`, `"sso_token"`, `"subscriber_id"`, `"user_id"`
+- `"parental_control_restriction"` (int, default `0`)
+- `"recent_searches"` (`\u001f`-delimited string)
+- `"__cached_env_name"` (`"prod"`)
+
+---
+
+## 7. COMPLETE NETWORK & API ANALYSIS
+
+### 7.1 Base URLs & Dynamic Domain Allowlist
+From `AppBuildConfig.java` (**CONFIRMED**):
+- `configUrl`: `https://content-jiotvplus.media.jio.com/`
+- `authUrl`: `https://tv.media.jio.com/apis/v3.2`
+- `userServiceUrl`: `https://jiotvapi.media.jio.com/userservice/apis/v1`
+- `parentalOtpUrl`: `https://auth.media.jio.com/idamservice/apis/v1`
+- `tokenServiceUrl`: `https://auth.media.jio.com/tokenservice/apis/`
+- `legacyApiUrl`: `https://jiotvapi.cdn.jio.com/apis/v3.1`
+- `recommendationUrl`: `https://api-jiotvplus.media.jio.com`
+- Analytics: `https://collect.media.jio.com/postdata/`
+- RMN Email: `https://api-jmauth.media.jio.com/as/jiomediaauthservice/getRMNEmail`
+- **Dynamic Allowlist (`n2.d`)**: `^https://[a-z0-9.-]+\.(media\.jio\.com|jiomedia\.net|cdn\.jio\.com)(/.*)?$` — runtime `apiBasePath` and `userSpecifcApiBasePath` from `JioTvPlusConfig` are rejected if they don't match this regex.
+
+### 7.2 Ktor HTTP Client & Interceptor (`J1.C0401p2`, `C0412q2`, `AbstractC0422r2`)
+- Engine: Ktor Client JVM/OkHttp with `kotlinx.serialization.json`.
+- Custom `HttpSend` interceptor (`C0412q2`): measures request latency, maps URL to friendly API name, captures HTTP status + error body text (on non-2xx) + request/correlation ID (`x-request-id`, `x-amzn-RequestId`, `request-id`, `x-correlation-id`), and reports metrics to `L1.R0.p(...)`.
+- Custom response pipeline phase: `NormalizeErrorEnvelope` inserted before `HttpResponsePipeline.Transform`.
+- Common auth/platform headers (values redacted where secret): `x-apisignatures` (`[REDACTED]`), `x-feature-code` (`[REDACTED]`), `x-platform` (`smartandroidtv`), `x-page`, `x-accesstoken`, `ssotoken`, `subId`, `uniqueid`, `deviceId`, `rmn`, `restriction`, `language`.
+
+### 7.3 Complete Endpoint Inventory (`J1.C0401p2`, 41 Methods)
+
+| Method (`C0401p2`) | HTTP | Path / URL | Query Params | Response Model | Family |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| *(const)* | GET | `{configUrl}/config/v1` | — | `JioTvPlusConfig` | Configuration (startup) |
+| *(const)* | GET | `{configUrl}/config/v1/inappconfig` | — | `InAppConfigModel` | Configuration |
+| `g0` | POST | `{authUrl}/stbotplogin/sendotp` | — | `SendOtpResponse` | Auth (on demand) |
+| `k0` | POST | `{authUrl}/stbotplogin/verifyotp` | — | `VerifyOtpResponse` | Auth (on demand) |
+| `h` | POST | `{userServiceUrl}/loginotp/exchangetoken` | — | `JioTvPlusExchangeTokenResponse` | Auth (on demand) |
+| `W` | POST | `{tokenServiceUrl}/v2/refreshtoken` | — | `String` / `RefreshTokenResponse` | Auth refresh |
+| `X` | POST | `{parentalOtpUrl}/refreshtoken` | — | `SsoTokenRefreshResponse` | SSO refresh |
+| `F` | POST | `https://api-jmauth.media.jio.com/as/jiomediaauthservice/getRMNEmail` | — | `RmnEmailResponse` | Account |
+| `l` | GET | `{apiBase}/screen/v2/carousal` | `isKids` | `ScreenModel` | Home / Carousel |
+| `n` | GET | `{apiBase}/screen/v2/channelhome` | `isKids`, `lastWatchChannel` | `ScreenModel` | Live TV Home |
+| `J` | GET | `{apiBase}/screen/v2/{screenId}` | `pageNo`, `isKids` | `ScreenModel` | Screen / Rails |
+| `m` | GET | `{apiBase}/screen/v2/category/{catId}` | — | `CategoryModel` | Categories |
+| `L` | GET | `{userBase}/recommendation/v2/screen` (fallback `{apiBase}/screen/v2/100067`) | `pageNo`, `isKids` | `ScreenModel` | Recommendations |
+| `v` | GET | `{userBase}/recommendation/v3/screen` | `page` | `ScreenModel` | Recommendations v3 |
+| `V` | POST | `{userBase}/recommendation/v2/morelike/{id}` | `isKids` | `ScreenModel` | More Like This |
+| `C` | GET | `{apiBase}/metadata/v2/livechannels` | — | `ChannelListResponse` | Channel Catalogue |
+| `q` | GET | `{metadataUrl}` | — | `ContentMetadataResponse` | Metadata |
+| *(const)* | GET | `{apiBase}/metadata/v2/livechannels/epg` | — | `EpgResponse` | EPG |
+| `t` | GET | `{apiBase}/metadata/v2/livechannels/filters` | — | `EpgFilterResponse` | EPG Filters |
+| `M` | GET | `{apiBase}/metadata/v2/livechannels/tvguidefilters` | — | `TvGuideFilterResponse` | TV Guide Filters |
+| `M` *(2nd)* | GET | `{userBase}/user/v2/data/content/{type}/{id}` | — | `UserContentDataResponse` | User Content State |
+| `o` | GET | `{configUrl}/metadata/v2/livechannels/filters/genre` | — | `ClassicTvGuideCategoriesResponse` | Classic EPG Genres |
+| `s` | GET | `{apiBase}/metadata/v2/customcatchup/{id}` | `pageNo` | `ScreenModel` | Catch-up |
+| `d0` | GET | `{apiBase}/search/v1/auto` | `isKids`, `q` | `SearchAutocompleteResponse` | Search Autocomplete |
+| `e0` | GET | `{apiBase}/search/v1/search` or `/search/v3/search` | `intent`, `isKids`, `pageNo`, `pageSize`, `q` | `ScreenModel` | Search |
+| `U` | POST | `{apiBase}/search/v1/langgenre` | `pageNo` | `GenrePageModel` | Language/Genre Search |
+| `f0` | GET | `{apiBase}/search/v1/content` | `isKids`, `pageNo`, `sort`, `type`, `value` | `StarcastSearchResponse` | Starcast / Content Search |
+| `u` | GET | `{userBase}/user/v2/favorite` | `groups` | `ScreenModel` | Favourites (GET) |
+| `Y` | POST/DEL | `{userBase}/user/v2/favorite` | — | `String` / JSON | Favourites (mutate) |
+| `Q` | GET | `{userBase}/user/v2/watchlist` | `groups` | `ScreenModel` | Watchlist (GET) |
+| `a` | POST/DEL | `{userBase}/user/v2/watchlist` | — | `String` / JSON | Watchlist (mutate) |
+| `G` | GET | `{userBase}/user/v2/reminder` | — | `ScreenModel` | Reminders (GET) |
+| `b0` / `f0` | POST/DEL | `{userBase}/user/v2/reminder` | — | `String` / JSON | Reminders (mutate) |
+| `H` / `j` / `e0` | GET/POST | `{userBase}/user/v2/resumewatch` | — | `ScreenModel` / JSON | Continue Watching |
+| `P` | GET | `{userBase}/user/v2/subscription` | — | `ActiveSubscriptions` | Subscriptions |
+| `a` *(2nd)* | POST | `{userBase}/user/v2/freetrial` | — | JSON | Free Trial |
+| `e` | GET | `{userBase}/user/v2/checkdevicestatus` | — | `DeviceStatusResponse` | Device Security |
+| `Y` *(2nd)* | POST/DEL | `{userBase}/user/v2/addon/removedevice` | — | `RemoveDeviceResponse` | Device Management |
+| `D` | GET | `{userBase}/user/v2/preferences` | — | `ParentalControlPreferenceResponse` | Parental Prefs (GET) |
+| `b0` *(2nd)* | POST | `{userBase}/user/v2/preferences` | — | `ParentalControlSaveResponse` | Parental Prefs (save) |
+| `i0` | POST | `{parentalOtpUrl}/parentalcontrolsend` | — | `ParentalOtpSendResponse` | Parental OTP Send |
+| `l0` | POST | `{parentalOtpUrl}/parentalcontrolverify` | — | `ParentalOtpVerifyResponse` | Parental OTP Verify |
+| `y` | POST | `{userBase}/playback/v2/{id}` | — | `PlaybackResponse` (req: `PlaybackRequest`) | Playback Auth |
+| `K` | GET | `{userBase}/playback/v2/trailer/{id}` | — | `TrailerResponse` | Trailer Playback |
+
+*(Unresolved/utility methods in `C0401p2`: `A`, `w`, `x` are wrapper/helper coroutines delegating to internal Ktor calls; `I()` returns parental restriction int as string.)*
+
+---
+
+## 8. DATA MODELS & JSON STRUCTURES
+
+All primary models use **Kotlinx Serialization** (`@Serializable` / `V4.i`, generated `$$serializer`). Config/RemoteConfig models (`Pages`, `RailLayoutConfig`, `RemoteConfigModel`) use **Gson** (`@SerializedName`).
+
+### 8.1 `PlaybackRequest` (`models/PlaybackRequest.java`)
+- `bitrateProfile: String`
+- `model: String`
+- `manufacturer: String`
+- `osVersion: String`
+- `serialNo: String`
+- `is4kSupport: Boolean`
+- `hevcSupport: Boolean`
+
+### 8.2 `PlaybackResponse` (`models/PlaybackResponse.java`)
+- `code: Int?`, `message: String?`, `playbackCode: Int?`, `data: Data?`
+- `Data`: `ads: Ads?` (`pre`, `mid`, `end`, `visible`), `algo: Int?`, `algoName: String?`, `contentId: String?`, `contentType: String?`, `credits: Credits?` (`introCreditStart/End`, `recapCreditStart/End`, `precapCreditStart/End`, `endCreditStart/End`), `currentTime: Long?`, `customCatchupPosition: Int?`, `deeplinkDetails: DeeplinkDetails?` (`deeplink`, `packageX`, `token`), `defaultLanguage: String?`, `description: String?`, `duration: Long?`, `enableLR: Boolean?`, `endTime: Long?`, `extID: String?`, `extSubID: String?`, `fairplayCertificate: String?`, `fps: Fps?` (`auto`, `high`, `medium`, `low`), `images: String?`, `jioTVID: String?`, `keyURL: String?`, `m3u8: M3u8?` (`auto`, `high`, `medium`, `low`), `maturityRating: String?`, `mpd: Mpd?` (`auto`, `high`, `medium`, `low`), `name: String?`, `nl: String?`, `nvAuthorizations: String?`, `playbackToken: String?`, `provider: String?`, `scrubImage: String?`, `startTime: Long?`, `totalDuration: Long?`, `vendor: String?`, `videoId: Long?`, `vodStitch: Boolean?`, `vodStitchAds: VodStitchAds?` (`preRoll`, `midRoll`, `postRoll`, `sonyVodStitchAdsCpCustomerID`).
+
+### 8.3 `Channel` (`models/Channel.java`)
+43 nullable fields: `onClick`, `contentId`, `contentType`, `type: Int?`, `name`, `subtitle`, `still`, `thumbnail`, `stillFallback`, `description`, `maturityRating`, `provider`, `language`, `validTo`, `pause: Boolean?`, `pauseMessage`, `vendor`, `trailer`, `deepLink`, `isDisney`, `isDynamic`, `dynamicImage`, `subProvider`, `isPremium`, `xray`, `showdate`, `quality`, `multicam`, `openToNonJio`, `onAir`, `restriction: Int?`, `playbackType`, `order: Int?`, `isPromoted`, `channelNumber: Int?`, `genres: List<String>?`, `currentProgram`, `nextProgram`, `broadcaster`, `popularScore: Int?`, `mostWatchedScore: Int?`, `promoteLogo`, `logoUrl`.
+
+### 8.4 `EpgProgramModel` (`epg/model/EpgProgramModel.java`)
+- `description: String?`, `endEpoch: Long?`, `programDate: String?`, `programId: String?`, `startEpoch: Long?`, `thumbnail: String?`, `thumbnailHash: String?`, `title: String?`, `showId: String?`, `catchupShowId: String?`, `episodeCount: Int?`.
+
+### 8.5 Auth & Device Models
+- `SendOtpResponse`: `code: Int?`, `identifier: String?`, `message: String?`, `fttxIds: List<FttxId>?` (nested `Product` -> `Identifier`), `mobilenumber: String?`.
+- `VerifyOtpResponse`: `code`, `jToken`, `lbCookie`, `packageMapping[]`, `sessionAttributes { otpValidatedDate, passwordExpiry, profile, user }`, `ssoLevel`, `ssoToken`.
+- `JioTvPlusExchangeTokenResponse`: `authToken`, `name`, `refreshToken`, `subscriberId`, `userId`, `phoneNumber`.
+- `RefreshTokenResponse`: `code: Int?`, `message: String?`, `data: { authToken: String? }`.
+- `SsoRefreshRequest`: `deviceInfo: SsoRefreshDeviceInfo`.
+- `SsoLoginData`: `name`, `username`, `subscriberId`, `uniqueId`, `ssoToken?`, `mobileNumber`, `lbCookie?`, `jToken`.
+- `DeviceStatusResponse`: `code: Int?`, `message: String?`, `data: { isJioNetwork: Boolean?, playbackAllowed: Boolean? }`.
+- `RemoveDeviceResponse`: `code: Int?`, `message: String?`.
+
+### 8.6 `JioTvPlusConfig` (`models/JioTvPlusConfig.java`)
+`code`, `message`, `data`: `apiBasePath`, `userSpecifcApiBasePath`, `jioStoreBasePath`, `llmSearchApiPath`, `loginSendOtp`, `loginVerifyOtp`, `analytics`, `wvProxyUrl`, `widevineUrls` (`zee5`, etc.), `cdnencryptionFlag`, `cdnUrlExpiry`, `jiocdncheck`, `parentalControl`, `epg`, `search`, `searchAutoCount`, `pushNotification`, `xray`, `nonsubscriber`, `subscriptionPanicConfig`, `disneyAuthorisationRequired`, `isIPCEnabled`, `providerLogos`, `providerWatermarks`, `specsLogo`, `sliderDynamic`, `hotKeys`, `feedbackConf`, `watchListThreshold`, `revision`, `version`, `platform`.
+
+### 8.7 Reconstructed Sanitised JSON Example (`PlaybackResponse`, NOT live-captured)
+```json
+{
+  "code": 200,
+  "message": "success",
+  "playbackCode": 200,
+  "data": {
+    "algo": 15,
+    "contentId": "1001",
+    "contentType": "LiveChannel",
+    "name": "Example HD",
+    "provider": "ExampleProvider",
+    "keyURL": "https://drm.example.invalid/license",
+    "playbackToken": "[REDACTED]",
+    "nvAuthorizations": "[REDACTED]",
+    "mpd": { "auto": "https://cdn.example.invalid/live/master.mpd" },
+    "m3u8": { "auto": "https://cdn.example.invalid/live/master.m3u8" },
+    "ads": { "visible": false }
+  }
+}
+```
+
+---
+
+## 9. PLAYBACK ENGINE & MEDIA3
+
+| Stage | Class / Method | Behavior | Confidence |
+| :--- | :--- | :--- | :--- |
+| Authorization | `J1.C0401p2.y(...)` | `POST {userBase}/playback/v2/{id}` with `PlaybackRequest` | CONFIRMED |
+| Main Player Composable | `J1.X6.a(...)` (`PlayerManager.android.kt:170`) | Creates `DefaultBandwidthMeter` + `ExoPlayer.Builder`, attaches `A2.QualityBoost`, manages listeners & `PlayerView` | CONFIRMED |
+| Stream Factory | `p125y2.C2927k.b(...)` | Builds headers per `algo` (4, 5, 6, 8), selects `mpd.auto` vs `m3u8.auto`, infers type (`DASH=0`, `HLS=2`, progressive) | CONFIRMED |
+| HTTP DataSource | `p028e2.d` / `p028e2.b` | User-Agent `"JioTV.Plus"`, integrates SPKI pinning (`p028e2.c`) | CONFIRMED |
+| Progressive / HLS | `ProgressiveMediaSource` / `HlsMediaSource` | Created directly from `MediaItem` (`APPLICATION_M3U8` for HLS) | CONFIRMED |
+| Embedded Preview Player | `composables.N1` (`EmbeddedVideoPlayer.android.kt:206`) | `DefaultLoadControl` (min/max buffer ~5s, playback 500ms, rebuffer 1000ms), `DefaultTrackSelector` capped at `854x480`, `1.5 Mbps`, `forceLowestBitrate=true` | CONFIRMED |
+| Trailer Player & Cache | `composables.C2131r5` + `p125y2.n` | `SimpleCache` in `cacheDir/trailer_precache`, **96 MB** LRU (`100,663,296` B), `StandaloneDatabaseProvider`, `CacheDataSource` | CONFIRMED |
+| Player Listeners | `J1.M6`, `N6`, `P6`, `Q6`, `R6`, `S6`, `T6`, `J6`, `K6`, `O6` | Error recovery, bandwidth tracking, analytics heartbeats, ad break hooks, state callbacks | CONFIRMED |
+| Lifecycle Cleanup | `J1.D6` (`ON_STOP`) + `MainActivity.onStop()` | Logs session stop metrics via `L1.R0.z(...)`, pauses/releases players via `X6.f3245a.c()` | CONFIRMED |
+| Pre-Roll / Mid-Roll Ads | `K1.k`, `K1.f`, `K1.i`, `PreRollAdManager`, `MidRollAdManager` | JioAds integration around playback & DASH manifest interception | CONFIRMED |
+| Repackaged Quality Override | `A2.QualityBoost` | Forces `initialBitrateEstimate=15 Mbps`, `maxVideoSize=MAX_VALUE`, `maxVideoBitrate=MAX_VALUE` | CONFIRMED |
+| Picture-in-Picture | — | Not declared in manifest; no `enterPictureInPictureMode` found in app packages | CONFIRMED |
+
+---
+
+## 10. DRM & WIDEVINE ARCHITECTURE
+
+- **CONFIRMED** (`p125y2/C2927k.java`, `r.java`, `q.java`, `t.java`, `C2922f.java`):
+  - Uses **`C.WIDEVINE_UUID`** (`edef8ba9-79d6-4ace-a3c8-27dcd51d21ed`), `android.media.MediaDrm`, `FrameworkMediaDrm.DEFAULT_PROVIDER`, and `DefaultDrmSessionManager.Builder`.
+  - **Three DASH Widevine paths** selected by `PlaybackResponse.Data.algo`:
+    1. **`algo == 3` (Vualto-style JSON DRM)**: Uses custom `DashManifestParser` (`p125y2.t`) to capture `default_KID` into `p061l0.D.f27270b`, and custom `MediaDrmCallback` (`p125y2.r`) using `HttpURLConnection` POSTing `application/json` `{ token, drm_info: int[], kid }` to `keyURL`. Logs `Vualto-Transaction-Id` to `L1.R0.v(...)`. `multiSession = false`.
+    2. **`algo == 15` (Nagra / `nv-authorizations` DRM)**: Uses custom `MediaDrmCallback` (`p125y2.q`) with OkHttp (30s connect/read/write timeouts). First POSTs raw binary `application/octet-stream` with header `nv-authorizations`; if empty/failed, falls back to JSON `{"challenge": "<base64>"}` and extracts Base64 from `license`, `licenseData`, `licenseResponse`, `response`, or `data`. Logs `x-correlation-id` to `L1.R0.v(...)`. `multiSession = false`.
+    3. **Default (`algo` != 3, 15)**: Uses Media3 `DefaultDrmSessionManagerProvider` with `C.WIDEVINE_UUID`, `keyURL`, `multiSession = true`, and license request headers copied from the request header map.
+  - **Retry policy**: `p125y2.C2922f` implements `LoadErrorHandlingPolicy` with `minimumLoadableRetryCount = 3`, fixed retry delay `1000 ms`.
+  - **Provisioning**: Both `r` and `q` POST to `{provisionRequest.defaultUrl}&signedRequest={utf8Data}` (`r` follows up to 5 HTTP 307/308 redirects).
+- **STRONG EVIDENCE**:
+  - `p125y2.t` also recognizes PlayReady UUID (`9a04f079-9840-4286-ab92-e65be0885f95`) and `mspr:pro` / `ms:laurl`, likely boilerplate adapted from Media3 `DashManifestParser` rather than active Android playback.
+- **UNVERIFIED**:
+  - Exact server-required Widevine security level (`L1` vs `L3`) and HDCP enforcement are not hardcoded in `C2927k`/`q`/`r` — they are determined by server policy and device MediaDrm at runtime.
+
+---
+
+## 11. UI, VISUAL DESIGN & RESOURCES
+
+- **Framework**: Compose Multiplatform `1.8.2` (`assets/composeResources/jiotvplus2.composeapp.generated.resources/`) + Material 3 + `androidx.tv.tv-material`.
+- **Typography**: `JioType` TTF family (Black, Bold, Medium, Medium Italic, Light, Light Italic) bundled in both `assets/.../font/` and `res/font/`, plus `icomoon.ttf` and `roboto_medium_numbers.ttf`.
+- **Colors (`res/values/colors.xml`)**:
+  - `primaryColor_red`: `#e50914`, `red_live`: `#ff0043`, `digital_tv_inactive_bg`: `#1c1c1c`
+  - `jio_blue`: `#357ddb`, `jio_light_blue`: `#8a8aff`, `jio_xray_cta_color`: `#ed1e79`
+  - `jio_cta_selected` / `jio_cta_not_selected`: `#5fb74b`, `jio_cta_focused`: `#396d2d`
+  - Neutrals: `jio_black` (`#000000`), `jio_white` (`#ffffff`), `jio_text_color` (`#212121`), `jio_bg_gray` (`#d8d8d8`), `jio_dark_gray` (`#7f7f7f`).
+- **XML Player Layouts**:
+  - `digital_tv_embedded_player_view.xml` / `trailer_player_view.xml`: `PlayerView` with `resize_mode="zoom"`, `surface_type="texture_view"`, `use_controller="false"`.
+  - `digital_tv_embedded_player_view_surface.xml`: `FrameLayout` wrapping `PlayerView` (`@id/embedded_dtv_player_view`).
+- **Remote-Driven Rail Types** (`config.RailType`): `HORIZONTAL`, `VERTICAL`, `FEATURED`, `META`, `GRID`, `PREVIEW`, `EXPANDABLE`, `TOP_10`, `DIGITAL_TV`. Mapped dynamically per page (`home`, `kids`, `movies`, `shows`, `sports`) via Firebase Remote Config key `atv_config`.
+- **Key Feature Icons (136 drawables in CMP resources)** confirming UI screens: Home, Live TV / Digital TV, Classic EPG & Mini EPG, Catch-up / Go Live, Search (text + voice mic + recent + numpad), Player overlays (play/pause/±10s/±30s/lock/resize/audio/CC/quality/favourites), Parental controls & rating restrictions, Settings (about, network, Wi-Fi router, language, subtitles, privacy, terms, suggestions, sign out, switch to Live TV), Subscription/Free Trial/Upgrade QR, Device limit dialog.
+- **Lottie animation**: `res/raw/sse_search_icon.json`.
+
+---
+
+## 12. LOCAL STORAGE & CONFIGURATION
+
+| Store | Location / Name | Access Class | Contents |
+| :--- | :--- | :--- | :--- |
+| `SharedPreferences` | `jiotv_plus_prefs` (`MODE_PRIVATE`, **unencrypted**) | `p115w2.b`, `JioTvPlusApplication` | `verify_otp_response`, `exchange_token_response`, `access_token`, `sso_token`, `subscriber_id`, `user_id`, `parental_control_restriction`, `recent_searches`, `__cached_env_name` |
+| Media3 `SimpleCache` | `cacheDir/trailer_precache` (96 MB LRU) | `p125y2.n`, `C2131r5` | Cached trailer video/audio segments |
+| Coil 3 Cache | Memory + Disk (`CachePolicy.ENABLED`) | `JioTvPlusApplication` | Images & SVGs |
+| Room DBs (Analytics SDK) | `MediaAccessEventDatabase`, `TabClicksCountDatabase`, `WatchtimeDatabase` | `com.jio.media.analyticslib` | Offline analytics event queueing |
+| Firebase Remote Config | `res/xml/remote_config_defaults.xml` | `RemoteConfigManager`, `RemoteConfigHelper` | `atv_config` (JSON rail layout), `enable_verbose_logging` (`false`), `analytics_sampling_rate` (`1.0`), plus 22 keys in `RemoteConfigKeys` (300s prod fetch interval, real-time listener) |
+
+---
+
+## 13. FIREBASE, ANALYTICS & THIRD-PARTY SDKS
+
+Exact versions recovered from `META-INF/*.version` and root `*.properties`:
+- **Kotlin Multiplatform**: `2.2.0` (`kotlinx-coroutines-core` `1.10.2`, `android` `1.9.0`, `play-services` `1.10.2`)
+- **Compose Multiplatform**: `1.8.2` (`ui-backhandler`)
+- **Dagger / Hilt**: `2.56.1`
+- **Firebase**: `firebase-analytics` / `ktx` `22.1.2`, `firebase-annotations` `16.2.0`, `firebase-encoders` `17.0.0`, `firebase-encoders-proto` `16.0.0`, `firebase-measurement-connector` `20.0.1`, plus Remote Config, Crashlytics (`mapping_file_id` present), Sessions, App Check + Play Integrity, Installations, ABT.
+- **Google Play Services**: `play-services-base` `18.5.0`, `basement` `18.4.0`, `tasks` `18.2.0`, `stats` `17.0.2`, `ads-identifier` `18.0.0`, `integrity` `1.2.0`.
+- **AndroidX**: `media3` (2,983 classes in `classes3.dex`), `work-runtime` `2.9.0`, `material` `1.12.0`, `room`, `datastore-preferences`, `tv-material`, `navigation-compose`, `profileinstaller`, `startup-runtime`, `emoji2`.
+- **Networking / Images / Serialization**: Ktor Client (`io.ktor`, 1,532 classes), OkHttp (`okhttp3`), Coil 3 (`coil3`), Kotlinx Serialization, Gson.
+- **Jio SDKs**: `com.jio.jioads` (615 classes — active), `com.jio.retargeting` (46), `com.jio.media.analyticslib` (33 — active), `com.jio.unity` (7 — bundled bridge, unused).
+- **Bundled but UNUSED by app-owned code**: `io.github.jan.supabase.*` (619 classes — `SupabaseInitializer` runs via `androidx-startup`, but no `SupabaseClient` is created by JioTV+ code).
+
+---
+
+## 14. SECURITY & PRIVACY AUDIT (REDACTED)
+
+1. **Signing anomaly (High)**: Signed with AOSP `testkey` (`SHA1withRSA`) — not an official Reliance Jio release signature.
+2. **Cleartext traffic (Medium)**: `android:usesCleartextTraffic="true"` with no `networkSecurityConfig`.
+3. **Unencrypted credential storage (Medium)**: Tokens (`access_token`, `sso_token`) and full `verify_otp_response` JSON are stored in plaintext `SharedPreferences("jiotv_plus_prefs")`.
+4. **Hardcoded API/app constants (Low–Medium)**: `AppBuildConfig.apiSignature` (`[REDACTED]`), `featureCode` (`[REDACTED]`), `google_api_key` (`[REDACTED]`), `google_crash_reporting_api_key` (`[REDACTED]`), `algo==4` `appKey` (`[REDACTED]`), `usergroup` (`[REDACTED]`).
+5. **Certificate Pinning (Positive)**: Manual SPKI SHA-256 pinning implemented in `p028e2/c.java` for `*.media.jio.com` in Media3 HTTP requests.
+6. **Domain Allowlist (Positive)**: `n2.d` restricts dynamic config base URLs to `*.media.jio.com`, `*.jiomedia.net`, `*.cdn.jio.com`.
+7. **Exported BroadcastReceiver (Low–Medium)**: `GlobalSearchVoiceReceiver` is `exported="true"` with no permission guard; dispatches internal `jiotvplus://voice_search/` intent.
+8. **WebView (`AbstractC1982h5`)**: Enables JavaScript and DOM storage, **does NOT expose `@JavascriptInterface`**.
+9. **Backup (`Positive`)**: `android:allowBackup="false"`.
+10. **Logging (Low)**: `AnalyticsLib.Builder.enableLogging(true)` is enabled in release builds inside `JioTvPlusApplication.a()`.
+11. **Device Integrity**: Firebase App Check with `PlayIntegrityAppCheckProviderFactory` initialized at startup.
+12. **Exposed VCS metadata**: `META-INF/version-control-info.textproto` reveals git commit hash.
+
+---
+
+## 15. PHONE COMPATIBILITY INVESTIGATION
+
+| Feature | Evidence in APK | Phone Compatibility | Remaining Uncertainty |
+| :--- | :--- | :--- | :--- |
+| Manifest Leanback & touchscreen | `android.software.leanback` & `touchscreen` both `required="false"` | Phone-installable | Does not prove backend accepts phone requests |
+| Device classifier (`J1.C0233a`) | Computes screen diagonal: `<7"` -> `ANDROID_PHONE`, `>=7"` -> `ANDROID_TABLET`, TV/FireStick -> `ANDROID_TV`/`FIRE_STICK` | Properly detects phones | Unused by some request builders |
+| **DeviceInfo platform bug (`p061l0/p.j`)** | Maps `android_tablet` -> `"androidtablet"`, **everything else (incl. `ANDROID_PHONE`) -> `"androidtv"`** | **Broken / TV-biased** | Unclear if backend enforces `"androidtv"` vs `"androidphone"` |
+| Orientation (`MainActivity`) | Landscape (`0`) for `ANDROID_TV`, unspecified (`-1`) for non-TV | Phone-friendly (rotates freely) | Individual Compose screens may assume 16:9 widescreen |
+| `AppBuildConfig.platformHeader` | Hardcoded `"smartandroidtv"` (`ATV_PROD` flavor) | **TV-only flavor** | Whether backend allows mobile/phone header on same endpoints |
+| STB SSO Binder (`sso.a`) | Queries `com.media.jio.sso.stb` | **Unavailable on phones** | OTP login (`stbotplogin/*`) provides fallback |
+| TV Remote Keys (`MainActivity`) | Handles `KEYCODE_CHANNEL_UP/DOWN`, `0–9`, `PROG_RED` | Safe no-op on touch phones | Touch equivalents needed for zapping/overlays |
+| Widevine / Playback (`C2927k`) | Uses standard `C.WIDEVINE_UUID` & `FrameworkMediaDrm`; `algo 5/8` force `devicetype="tv"` | Standard Android MediaDrm works on phones | Server entitlement may restrict phone/non-JioFiber networks |
+| `TestingCorousel.kt` (`Wc.java`) | Explicitly branches on `"ANDROID_TV"` vs `"ANDROID_PHONE"` | Confirms shared KMP UI codebase | Only a test composable; production phone UI may be separate flavor |
+
+---
+
+## 16. ARCHITECTURE RECONSTRUCTION (MERMAID)
+
+### 1. Application Startup
+```mermaid
+flowchart TD
+    A["JioTvPlusApplication.onCreate()"] --> B["AppCheckInitializer (Play Integrity)"]
+    A --> C["Firebase Crashlytics & Custom Keys"]
+    A --> D["RemoteConfigManager.initialize() + fetchAndActivate()"]
+    A --> E["Device Classifier (J1.C0233a)"]
+    A --> F["SharedPreferences (jiotv_plus_prefs)"]
+    F --> G["Load cached JioTvPlusConfig -> n2.d allowlist"]
+    A --> H["Coil 3 SingletonImageLoader"]
+    A --> I["Coroutine -> AnalyticsLib.init()"]
+    I --> J["MainActivity.onCreate() -> ComposeView (J1.T0)"]
+```
+
+### 2. Authentication
+```mermaid
+sequenceDiagram
+    participant UI as Compose UI
+    participant VM as Main ViewModel (J1.U5)
+    participant API as Ktor Client (J1.C0401p2)
+    participant Auth as auth/tv.media.jio.com
+    participant US as jiotvapi.media.jio.com
+    participant Prefs as SharedPreferences
+    UI->>VM: Enter phone/subscriber ID
+    VM->>API: g0() POST /stbotplogin/sendotp
+    API->>Auth: Send OTP request
+    Auth-->>UI: SendOtpResponse (identifier, fttxIds)
+    UI->>VM: Submit OTP
+    VM->>API: k0() POST /stbotplogin/verifyotp
+    Auth-->>API: VerifyOtpResponse (ssoToken, jToken, user)
+    VM->>API: h() POST /loginotp/exchangetoken
+    US-->>API: JioTvPlusExchangeTokenResponse (authToken, refreshToken)
+    VM->>Prefs: Save tokens & verify_otp_response JSON
+```
+
+### 3. Catalogue Loading
+```mermaid
+flowchart LR
+    UI["Home / LiveTV Screen"] --> RC["RemoteConfigManager (atv_config)"]
+    UI --> API["C0401p2"]
+    API --> C1["GET /screen/v2/carousal"]
+    API --> C2["GET /screen/v2/channelhome"]
+    API --> C3["GET /metadata/v2/livechannels"]
+    API --> C4["GET /metadata/v2/livechannels/epg"]
+    C1 & C2 & C3 & C4 --> M["ScreenModel / ChannelListResponse / EpgResponse"]
+    M --> Coil["Coil 3 ImageLoader (mem+disk)"]
+```
+
+### 4. Search
+```mermaid
+flowchart LR
+    In["Text / Voice (GlobalSearchVoiceReceiver)"] --> AC["GET /search/v1/auto?q=..."]
+    In --> S["GET /search/v1|v3/search?q=...&intent=..."]
+    In --> LG["POST /search/v1/langgenre"]
+    In --> SC["GET /search/v1/content (Starcast)"]
+    AC & S & LG & SC --> UI["Search Results & Rails"]
+```
+
+### 5. Playback
+```mermaid
+flowchart TD
+    Tap["User selects Channel / VOD"] --> Auth["POST /playback/v2/{id} (PlaybackRequest)"]
+    Auth --> Resp["PlaybackResponse (mpd/m3u8, algo, keyURL, ads)"]
+    Resp --> Ads["PreRoll / MidRoll (K1.k / K1.f)"]
+    Resp --> Factory["p125y2.C2927k.b() MediaSource Factory"]
+    Factory -->|HLS| HLS["HlsMediaSource"]
+    Factory -->|DASH| DASH["DashMediaSource + DRM"]
+    Factory -->|Other| Prog["ProgressiveMediaSource"]
+    HLS & DASH & Prog --> Exo["ExoPlayer (J1.X6) + PlayerView"]
+```
+
+### 6. DRM
+```mermaid
+flowchart TD
+    D["PlaybackResponse.Data (DASH)"] --> A{"data.algo"}
+    A -->|3| V["p125y2.r (HttpURLConnection JSON + Vualto-Transaction-Id)"]
+    A -->|15| N["p125y2.q (OkHttp binary -> JSON fallback + nv-authorizations)"]
+    A -->|Other| Def["DefaultDrmSessionManagerProvider (multiSession=true)"]
+    V & N & Def --> WV["FrameworkMediaDrm (C.WIDEVINE_UUID)"]
+    WV --> L["License Server (data.keyURL)"]
+```
+
+### 7. Session Refresh
+```mermaid
+sequenceDiagram
+    participant App as App / ViewModel
+    participant API as C0401p2
+    participant TS as tokenservice/apis/v2/refreshtoken
+    participant IDAM as idamservice/apis/v1/refreshtoken
+    App->>API: W() Access Token expired
+    API->>TS: POST accesstoken
+    TS-->>App: RefreshTokenResponse (new authToken)
+    App->>API: X() SSO Token expired
+    API->>IDAM: POST SsoRefreshRequest
+    IDAM-->>App: SsoTokenRefreshResponse (new ssoToken, lbCookie)
+```
+
+### 8. Main Application Architecture
+```mermaid
+flowchart TB
+    subgraph UI["UI Layer (Compose Multiplatform 1.8.2)"]
+        Main["MainActivity + T0 Root"]
+        Screens["Home / LiveTV / EPG / Search / Settings / Player"]
+    end
+    subgraph State["State Layer"]
+        VM["Main ViewModel (J1.U5) + R9 bus"]
+    end
+    subgraph Data["Data & Services"]
+        Net["Ktor Client (J1.C0401p2 + C0412q2)"]
+        Prefs["jiotv_plus_prefs (p115w2.b)"]
+        RC["Firebase Remote Config"]
+        AppCheck["App Check (Play Integrity)"]
+    end
+    subgraph Media["Media Layer"]
+        Player["PlayerManager (J1.X6) + N1 + C2131r5"]
+        DRM["C2927k + q / r / t (Widevine)"]
+        Cache["SimpleCache (96 MB trailers)"]
+    end
+    UI --> State --> Data
+    State --> Media
+```
+
+---
+
+## 17. INDEPENDENT KOTLIN + JETPACK COMPOSE RECOMMENDATIONS
+
+1. **Pure Native Android Stack**: Kotlin + Jetpack Compose + Material 3, **zero Rust/JNI/NDK** (matches the original app, which only ships `libandroidx.graphics.path.so`).
+2. **Clean MVVM + Repository Architecture**:
+   - `ui/` — Phone-first adaptive layouts (`BottomNavigation` / `NavigationRail` on tablets), Jetpack Compose Material 3, pull-to-refresh, touch-friendly player gestures (brightness/volume/seek), responsive EPG guide.
+   - `domain/` — Typed use cases & Kotlin models (`Channel`, `EpgProgram`, `PlaybackRequest`, `PlaybackResponse`, `SessionState`).
+   - `data/` — Ktor Client (or OkHttp+Retrofit) with typed Kotlinx Serialization, `TokenRefreshInterceptor`, `EncryptedSharedPreferences` / Android Keystore (fixing the original plaintext prefs risk), Room for offline EPG/recent-search caching.
+3. **Media3 Playback**: Use `ExoPlayer` with `DefaultLoadControl`, `DefaultTrackSelector`, `HlsMediaSource`, `DashMediaSource`, `SimpleCache` (for trailers), proper `AudioAttributes`/audio focus handling, and a standard `DefaultDrmSessionManager` supporting Widevine (`C.WIDEVINE_UUID`) where officially licensed.
+4. **Security Best Practices**: Enforce `usesCleartextTraffic="false"`, define a strict `networkSecurityConfig`, store tokens encrypted via Keystore, omit leftover debug/test composables and unused SDKs (e.g., Supabase, Unity bridge), and sign with a proper release keystore (`V2`/`V3`).
+5. **Backend Compatibility**: Independent UI, local EPG rendering, search UX, caching, and Media3 player infrastructure can be built cleanly; live streaming, authentication, entitlements, and DRM license acquisition **require officially supported backend access, account credentials, and valid App Check / Play Integrity attestation**.
+
+---
+
+## INFORMATION STILL NEEDED FOR FUTURE DEVELOPMENT
+
+1. **Official Phone-Client Backend Contract**: Does Jio's production API accept a phone `x-platform` header (e.g., `android` / `androidphone`) on `tv.media.jio.com` and `api-jiotvplus.media.jio.com`, or are those endpoints strictly limited to `smartandroidtv` / STB clients?
+2. **Exact `algo` Enumeration**: Static analysis confirms special handling for `algo` values `3`, `4`, `5`, `6`, `8`, and `15`. What are the exact server meanings of all `algo` values currently active for Live TV vs VOD vs Catch-up?
+3. **Widevine Security Level Policy**: Which channels/providers enforce Widevine `L1` vs allowing `L3`, and which HDCP levels are required on phones?
+4. **Non-JioFiber Network Entitlement**: What determines `DeviceStatusData.playbackAllowed` and `isJioNetwork` for mobile cellular/non-Jio Wi-Fi users?
+5. **Token Expiry & Refresh Cadence**: Exact TTLs of `authToken`, `refreshToken`, `ssoToken`, and `jToken` returned by the backend, and the exact HTTP status codes that trigger `W()` vs `X()`.
+6. **Live `JioTvPlusConfig` Payload**: Runtime values returned by `/config/v1` (e.g., active `apiBasePath`, `userSpecifcApiBasePath`, `wvProxyUrl`, `cdnUrlExpiry`, `searchAutoCount`, feature toggles).
+7. **Original Unmodified Release APK**: Comparing this AOSP testkey-signed repackaged APK against an official Play Store release would confirm whether any other classes besides `A2.*` and `J1.X6` were altered.
+
+
+---
+
+## APPENDIX A: COMPLETE DECODED `AndroidManifest.xml`
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" android:compileSdkVersion="37" android:compileSdkVersionCodename="17" package="com.jio.media.jiotvplus" platformBuildVersionCode="37" platformBuildVersionName="17">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <uses-permission android:name="com.google.android.gms.permission.AD_ID"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="com.jio.stbpushservice.SubscriberIdProvider2.permRead"/>
+    <uses-feature android:name="android.software.leanback" android:required="false"/>
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+    <uses-feature android:name="android.hardware.faketouch" android:required="false"/>
+    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false"/>
+    <uses-feature android:name="android.hardware.location" android:required="false"/>
+    <uses-feature android:name="android.hardware.location.network" android:required="false"/>
+    <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
+    <uses-feature android:name="android.hardware.telephony" android:required="false"/>
+    <uses-feature android:name="android.hardware.screen.portrait" android:required="false"/>
+    <uses-feature android:name="android.hardware.nfc" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.sensor" android:required="false"/>
+    <uses-feature android:name="android.hardware.wifi" android:required="false"/>
+    <uses-feature android:name="android.hardware.ethernet" android:required="false"/>
+    <supports-screens android:anyDensity="true" android:largeScreens="true" android:normalScreens="true" android:smallScreens="true" android:xlargeScreens="true"/>
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService"/>
+        </intent>
+    </queries>
+    <queries>
+        <package android:name="com.media.jio.sso.stb"/>
+        <provider android:authorities="com.jio.stbpushservice.SubscriberIdProvider2"/>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="app"/>
+        </intent>
+    </queries>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION"/>
+    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_AD_ID"/>
+    <uses-permission android:name="com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <permission android:name="com.jio.media.jiotvplus.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" android:protectionLevel="signature"/>
+    <uses-permission android:name="com.jio.media.jiotvplus.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"/>
+    <application android:allowBackup="false" android:appComponentFactory="androidx.core.app.CoreComponentFactory" android:banner="@mipmap/img_jiotv_plus_banner" android:extractNativeLibs="false" android:hardwareAccelerated="true" android:icon="@mipmap/app_icon" android:label="@string/app_name" android:largeHeap="true" android:name="com.jio.jioplay.jiotvplustwo.JioTvPlusApplication" android:roundIcon="@mipmap/ic_launcher_jp_round" android:supportsRtl="true" android:theme="@style/darkTheme" android:usesCleartextTraffic="true">
+        <profileable android:shell="true"/>
+        <activity android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density" android:exported="true" android:launchMode="singleTask" android:name="com.jio.jioplay.jiotvplustwo.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <action android:name="android.intent.action.SEARCH"/>
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.jio.jioplay.jiotvplustwo.ACTION_SHOW_COMPOSE_HOME"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="jiotvplus"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:host="open.jiotvplus" android:scheme="app"/>
+                <data android:host="open.epg" android:scheme="app"/>
+                <data android:host="open.category" android:scheme="app"/>
+                <data android:host="open.section" android:scheme="app"/>
+                <data android:host="open.settings" android:scheme="app"/>
+            </intent-filter>
+        </activity>
+        <receiver android:exported="true" android:name="com.jio.jioplay.jiotvplustwo.receiver.GlobalSearchVoiceReceiver">
+            <intent-filter>
+                <action android:name="com.jio.jioplay.jiotvplustwo.GLOBAL_SEARCH"/>
+            </intent-filter>
+        </receiver>
+        <service android:directBootAware="true" android:exported="false" android:name="com.google.firebase.components.ComponentDiscoveryService">
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.remoteconfig.ktx.FirebaseConfigLegacyRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.remoteconfig.FirebaseRemoteConfigKtxRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.remoteconfig.RemoteConfigRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.abt.component.AbtRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.crashlytics.ktx.FirebaseCrashlyticsKtxRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.analytics.ktx.FirebaseAnalyticsLegacyRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.appcheck.playintegrity.FirebaseAppCheckPlayIntegrityRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.crashlytics.FirebaseCrashlyticsKtxRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.crashlytics.CrashlyticsRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.sessions.FirebaseSessionsRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.analytics.connector.internal.AnalyticsConnectorRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.installations.FirebaseInstallationsKtxRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.installations.FirebaseInstallationsRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.appcheck.FirebaseAppCheckKtxRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.appcheck.FirebaseAppCheckRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.ktx.FirebaseCommonLegacyRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.FirebaseCommonKtxRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+            <meta-data android:name="com.google.firebase.components:com.google.firebase.datatransport.TransportRegistrar" android:value="com.google.firebase.components.ComponentRegistrar"/>
+        </service>
+        <service android:enabled="true" android:exported="false" android:name="com.google.firebase.sessions.SessionLifecycleService"/>
+        <property android:name="android.adservices.AD_SERVICES_CONFIG" android:resource="@xml/ga_ad_services_config"/>
+        <provider android:authorities="com.jio.media.jiotvplus.firebaseinitprovider" android:directBootAware="true" android:exported="false" android:initOrder="100" android:name="com.google.firebase.provider.FirebaseInitProvider"/>
+        <receiver android:enabled="true" android:exported="false" android:name="com.google.android.gms.measurement.AppMeasurementReceiver"/>
+        <service android:enabled="true" android:exported="false" android:name="com.google.android.gms.measurement.AppMeasurementService"/>
+        <service android:enabled="true" android:exported="false" android:name="com.google.android.gms.measurement.AppMeasurementJobService" android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <provider android:authorities="com.jio.media.jiotvplus.androidx-startup" android:exported="false" android:name="androidx.startup.InitializationProvider">
+            <meta-data android:name="io.github.jan.supabase.auth.SupabaseInitializer" android:value="androidx.startup"/>
+            <meta-data android:name="androidx.work.WorkManagerInitializer" android:value="androidx.startup"/>
+            <meta-data android:name="androidx.emoji2.text.EmojiCompatInitializer" android:value="androidx.startup"/>
+            <meta-data android:name="androidx.lifecycle.ProcessLifecycleInitializer" android:value="androidx.startup"/>
+            <meta-data android:name="com.russhwolf.settings.SettingsInitializer" android:value="androidx.startup"/>
+            <meta-data android:name="androidx.profileinstaller.ProfileInstallerInitializer" android:value="androidx.startup"/>
+        </provider>
+        <service android:directBootAware="false" android:enabled="@bool/enable_system_alarm_service_default" android:exported="false" android:name="androidx.work.impl.background.systemalarm.SystemAlarmService"/>
+        <service android:directBootAware="false" android:enabled="@bool/enable_system_job_service_default" android:exported="true" android:name="androidx.work.impl.background.systemjob.SystemJobService" android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <service android:directBootAware="false" android:enabled="@bool/enable_system_foreground_service_default" android:exported="false" android:name="androidx.work.impl.foreground.SystemForegroundService"/>
+        <receiver android:directBootAware="false" android:enabled="true" android:exported="false" android:name="androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver"/>
+        <receiver android:directBootAware="false" android:enabled="false" android:exported="false" android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryChargingProxy">
+            <intent-filter>
+                <action android:name="android.intent.action.ACTION_POWER_CONNECTED"/>
+                <action android:name="android.intent.action.ACTION_POWER_DISCONNECTED"/>
+            </intent-filter>
+        </receiver>
+        <receiver android:directBootAware="false" android:enabled="false" android:exported="false" android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryNotLowProxy">
+            <intent-filter>
+                <action android:name="android.intent.action.BATTERY_OKAY"/>
+                <action android:name="android.intent.action.BATTERY_LOW"/>
+            </intent-filter>
+        </receiver>
+        <receiver android:directBootAware="false" android:enabled="false" android:exported="false" android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$StorageNotLowProxy">
+            <intent-filter>
+                <action android:name="android.intent.action.DEVICE_STORAGE_LOW"/>
+                <action android:name="android.intent.action.DEVICE_STORAGE_OK"/>
+            </intent-filter>
+        </receiver>
+        <receiver android:directBootAware="false" android:enabled="false" android:exported="false" android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$NetworkStateProxy">
+            <intent-filter>
+                <action android:name="android.net.conn.CONNECTIVITY_CHANGE"/>
+            </intent-filter>
+        </receiver>
+        <receiver android:directBootAware="false" android:enabled="false" android:exported="false" android:name="androidx.work.impl.background.systemalarm.RescheduleReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.TIME_SET"/>
+                <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+            </intent-filter>
+        </receiver>
+        <receiver android:directBootAware="false" android:enabled="@bool/enable_system_alarm_service_default" android:exported="false" android:name="androidx.work.impl.background.systemalarm.ConstraintProxyUpdateReceiver">
+            <intent-filter>
+                <action android:name="androidx.work.impl.background.systemalarm.UpdateProxies"/>
+            </intent-filter>
+        </receiver>
+        <receiver android:directBootAware="false" android:enabled="true" android:exported="true" android:name="androidx.work.impl.diagnostics.DiagnosticsReceiver" android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="androidx.work.diagnostics.REQUEST_DIAGNOSTICS"/>
+            </intent-filter>
+        </receiver>
+        <service android:directBootAware="true" android:exported="false" android:name="androidx.room.MultiInstanceInvalidationService"/>
+        <provider android:authorities="com.jio.media.jiotvplus.resources.AndroidContextProvider" android:enabled="true" android:exported="false" android:name="org.jetbrains.compose.resources.AndroidContextProvider"/>
+        <uses-library android:name="android.ext.adservices" android:required="false"/>
+        <activity android:exported="false" android:name="com.google.android.gms.common.api.GoogleApiActivity" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+        <meta-data android:name="com.google.android.gms.version" android:value="@integer/google_play_services_version"/>
+        <activity android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|uiMode|screenSize|smallestScreenSize" android:name="com.jio.jioads.interstitial.InterstitialActivity" android:theme="@style/JIOTheme.AppCompat.Fullscreen"/>
+        <activity android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|uiMode|screenSize|smallestScreenSize" android:name="com.jio.jioads.webviewhandler.InAppWebView" android:theme="@android:style/Theme.NoTitleBar.Fullscreen"/>
+        <service android:exported="false" android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery">
+            <meta-data android:name="backend:com.google.android.datatransport.cct.CctBackendFactory" android:value="cct"/>
+        </service>
+        <receiver android:directBootAware="false" android:enabled="true" android:exported="true" android:name="androidx.profileinstaller.ProfileInstallReceiver" android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="androidx.profileinstaller.action.INSTALL_PROFILE"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="androidx.profileinstaller.action.SKIP_FILE"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="androidx.profileinstaller.action.SAVE_PROFILE"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="androidx.profileinstaller.action.BENCHMARK_OPERATION"/>
+            </intent-filter>
+        </receiver>
+        <service android:exported="false" android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService" android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <receiver android:exported="false" android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver"/>
+    </application>
+</manifest>
+```
+
+## APPENDIX B: COMPLETE `META-INF/*.version` & SDK VERSIONS
+
+```
+META-INF/androidx.activity_activity-compose.version: 1.10.1
+META-INF/androidx.activity_activity-ktx.version: 1.10.1
+META-INF/androidx.activity_activity.version: 1.10.1
+META-INF/androidx.annotation_annotation-experimental.version: 1.5.0
+META-INF/androidx.appcompat_appcompat-resources.version: 1.7.1
+META-INF/androidx.appcompat_appcompat.version: 1.7.1
+META-INF/androidx.arch.core_core-runtime.version: task ':arch:core:core-runtime:writeVersionFile' property 'version'
+META-INF/androidx.autofill_autofill.version: 1.0.0
+META-INF/androidx.browser_browser.version: 1.8.0
+META-INF/androidx.cardview_cardview.version: 1.0.0
+META-INF/androidx.compose.animation_animation-core.version: 1.8.2
+META-INF/androidx.compose.animation_animation.version: 1.8.2
+META-INF/androidx.compose.foundation_foundation-layout.version: 1.8.2
+META-INF/androidx.compose.foundation_foundation.version: 1.8.2
+META-INF/androidx.compose.material3_material3.version: 1.3.2
+META-INF/androidx.compose.material_material-icons-core.version: 1.7.6
+META-INF/androidx.compose.material_material-icons-extended.version: 1.7.6
+META-INF/androidx.compose.material_material-ripple.version: 1.8.2
+META-INF/androidx.compose.runtime_runtime-saveable.version: 1.8.2
+META-INF/androidx.compose.runtime_runtime.version: 1.8.2
+META-INF/androidx.compose.ui_ui-geometry.version: 1.8.2
+META-INF/androidx.compose.ui_ui-graphics.version: 1.8.2
+META-INF/androidx.compose.ui_ui-text.version: 1.8.2
+META-INF/androidx.compose.ui_ui-tooling-preview.version: 1.8.2
+META-INF/androidx.compose.ui_ui-unit.version: 1.8.2
+META-INF/androidx.compose.ui_ui-util.version: 1.8.2
+META-INF/androidx.compose.ui_ui.version: 1.8.2
+META-INF/androidx.coordinatorlayout_coordinatorlayout.version: 1.1.0
+META-INF/androidx.core_core-ktx.version: 1.15.0
+META-INF/androidx.core_core-viewtree.version: 1.0.0
+META-INF/androidx.core_core.version: 1.15.0
+META-INF/androidx.cursoradapter_cursoradapter.version: 1.0.0
+META-INF/androidx.customview_customview-poolingcontainer.version: 1.0.0
+META-INF/androidx.customview_customview.version: 1.1.0
+META-INF/androidx.databinding_baseAdapters.version: 8.8.1
+META-INF/androidx.databinding_databindingKtx.version: 8.8.1
+META-INF/androidx.databinding_library.version: 8.8.1
+META-INF/androidx.databinding_viewbinding.version: 8.8.1
+META-INF/androidx.datastore_datastore-preferences.version: 1.0.0
+META-INF/androidx.datastore_datastore.version: 1.0.0
+META-INF/androidx.documentfile_documentfile.version: 1.0.0
+META-INF/androidx.drawerlayout_drawerlayout.version: 1.1.1
+META-INF/androidx.dynamicanimation_dynamicanimation.version: 1.0.0
+META-INF/androidx.emoji2_emoji2-views-helper.version: 1.4.0
+META-INF/androidx.emoji2_emoji2.version: 1.4.0
+META-INF/androidx.exifinterface_exifinterface.version: 1.4.1
+META-INF/androidx.fragment_fragment.version: 1.5.4
+META-INF/androidx.graphics_graphics-path.version: 1.0.1
+META-INF/androidx.interpolator_interpolator.version: 1.0.0
+META-INF/androidx.legacy_legacy-support-core-utils.version: 1.0.0
+META-INF/androidx.lifecycle_lifecycle-livedata-core-ktx.version: 2.9.2
+META-INF/androidx.lifecycle_lifecycle-livedata-core.version: 2.9.2
+META-INF/androidx.lifecycle_lifecycle-livedata.version: 2.9.2
+META-INF/androidx.lifecycle_lifecycle-process.version: 2.9.2
+META-INF/androidx.lifecycle_lifecycle-runtime-compose.version: 2.9.2
+META-INF/androidx.lifecycle_lifecycle-runtime-ktx.version: 2.9.2
+META-INF/androidx.lifecycle_lifecycle-runtime.version: 2.9.2
+META-INF/androidx.lifecycle_lifecycle-service.version: 2.9.2
+META-INF/androidx.lifecycle_lifecycle-viewmodel-compose.version: 2.9.2
+META-INF/androidx.lifecycle_lifecycle-viewmodel-ktx.version: 2.9.2
+META-INF/androidx.lifecycle_lifecycle-viewmodel-savedstate.version: 2.9.2
+META-INF/androidx.lifecycle_lifecycle-viewmodel.version: 2.9.2
+META-INF/androidx.loader_loader.version: 1.0.0
+META-INF/androidx.localbroadcastmanager_localbroadcastmanager.version: 1.0.0
+META-INF/androidx.media_media.version: 1.7.0
+META-INF/androidx.navigation_navigation-common.version: 2.9.1
+META-INF/androidx.navigation_navigation-compose.version: 2.9.1
+META-INF/androidx.navigation_navigation-runtime.version: 2.9.1
+META-INF/androidx.print_print.version: 1.0.0
+META-INF/androidx.privacysandbox.ads_ads-adservices-java.version: 1.0.0-beta05
+META-INF/androidx.privacysandbox.ads_ads-adservices.version: 1.0.0-beta05
+META-INF/androidx.profileinstaller_profileinstaller.version: 1.4.1
+META-INF/androidx.recyclerview_recyclerview.version: 1.3.0
+META-INF/androidx.room_room-ktx.version: 2.8.4
+META-INF/androidx.room_room-runtime.version: 2.8.4
+META-INF/androidx.savedstate_savedstate-compose.version: 1.3.1
+META-INF/androidx.savedstate_savedstate-ktx.version: 1.3.1
+META-INF/androidx.savedstate_savedstate.version: 1.3.1
+META-INF/androidx.sqlite_sqlite-framework.version: 2.6.2
+META-INF/androidx.sqlite_sqlite.version: 2.6.2
+META-INF/androidx.startup_startup-runtime.version: 1.2.0
+META-INF/androidx.tracing_tracing.version: 1.2.0
+META-INF/androidx.transition_transition.version: 1.5.0
+META-INF/androidx.tv_tv-material.version: 1.0.0
+META-INF/androidx.vectordrawable_vectordrawable-animated.version: 1.1.0
+META-INF/androidx.vectordrawable_vectordrawable.version: 1.1.0
+META-INF/androidx.versionedparcelable_versionedparcelable.version: 1.1.1
+META-INF/androidx.viewpager2_viewpager2.version: 1.0.0
+META-INF/androidx.viewpager_viewpager.version: 1.0.0
+META-INF/androidx.work_work-runtime-ktx.version: 2.9.0
+META-INF/androidx.work_work-runtime.version: 2.9.0
+META-INF/com.google.android.material_material.version: 1.12.0
+META-INF/com.google.dagger_dagger-lint-aar.version: 2.56.1
+META-INF/com.google.dagger_dagger.version: 2.56.1
+META-INF/com.google.dagger_hilt-android.version: 2.56.1
+META-INF/com.google.dagger_hilt-core.version: 2.56.1
+META-INF/kotlinx_coroutines_android.version: 1.9.0
+META-INF/kotlinx_coroutines_core.version: 1.10.2
+META-INF/kotlinx_coroutines_play_services.version: 1.10.2
+META-INF/kotlinx_coroutines_slf4j.version: 1.10.2
+META-INF/org.jetbrains.compose.ui_ui-backhandler.version: 1.8.2
+```
+
+## APPENDIX C: COMPLETE `assets/` INVENTORY (148 ENTRIES)
+
+```
+9265	assets/TargetingValidator.js
+343	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/arrow_down.xml
+6362	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/bg_catchup_go_live.xml
+1493	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/compose-multiplatform.xml
+1698	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ctg_exit.xml
+846	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ctg_favourites.xml
+1188	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ctg_featured.xml
+1890	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ctg_hd_channels.xml
+2431	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ctg_recently_viewed.xml
+1189	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ctg_reminders.xml
+1583	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ctg_search.xml
+1854	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ctg_settings.xml
+2254	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ctg_switch_to_jiotv.xml
+1936	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/displaymode_original_icon_jds.xml
+217204	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/fav_anim.png
+917	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/fav_icon_classic_epg.xml
+1505	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/feedback_jds.xml
+2592	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/forward_ten_icon_jds.xml
+3602	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/forward_thirty_icon_jds.xml
+11955	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/hamburger_icon_a.xml
+13280	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/hamburger_icon_b.xml
+10432	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/hamburger_icon_c.xml
+13067	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/hamburger_icon_d.xml
+16292	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/hamburger_icon_e.xml
+37411	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/hamburger_icon_f.xml
+2509	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_audio.xml
+335	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_back_button.xml
+1106	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_cc.xml
+3962	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_celebration.xml
+2379	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_celebrity_award.xml
+1283	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_celebrity_back.xml
+2504	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_celebrity_genre.xml
+946	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_chevron_down.xml
+974	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_chevron_up.xml
+1145	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_classic_mini_epg_back_arrow.xml
+995	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_classic_mini_epg_next_arrow.xml
+3321	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_clear.xml
+447	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_connecting_wifi.xml
+3955	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_device_limit.xml
+998	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_digital_tv.xml
+3223	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_drama.xml
+800	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_hero_resume.xml
+2445	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_hero_watch_from_beginning.xml
+516	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_home_jds.xml
+2599	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_langs_settings.xml
+6920	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_launcher_jp_round.webp
+2081	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_live_camera.xml
+1223	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_livetv_logo_tv.xml
+1694	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_more_info.xml
+41290	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_nonfiber_jiohome_qr.png
+1871	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_numpad_backspace.xml
+1364	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_numpad_delete.xml
+1524	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_ok.xml
+1819	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_ok_mini_epg.xml
+528	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_os_nav_home.xml
+575	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_other_jds.xml
+2124	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_parental_badge.xml
+2153	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_parental_control.xml
+1915	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_parental_control_dialog.xml
+2180	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_parental_top_resrtiction_dark.xml
+2183	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_parental_top_restriction.xml
+728	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_play_cw.xml
+559	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_recent_search.xml
+1866	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_search.xml
+2284	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_settings.xml
+1059	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_settings_about.xml
+1027	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_settings_chip_add.xml
+915	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_settings_chip_check.xml
+860	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_settings_edit_pen.xml
+2252	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_settings_menu.xml
+3171	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_settings_network.xml
+1987	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_settings_parental.xml
+1987	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_settings_privacy.xml
+1955	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_settings_ratings.xml
+1994	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_settings_signout.xml
+1193	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_settings_suggestions.xml
+2669	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_settings_terms.xml
+1650	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_settings_toast_success.xml
+2009	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_settings_tvplus.xml
+3125	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_settings_wifi_router.xml
+704	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_shows_jds.xml
+762	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_space_new.xml
+3386	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_sport.xml
+5762	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_subscribe_qr.xml
+3365	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_subtitles_settings.xml
+1919	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_switch_jio_glyph.xml
+1447	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_switch_livetv_glyph.xml
+2261	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_switch_to_live_tv.xml
+2787	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_toddler.xml
+2853	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_tv_channels.xml
+2758	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_tv_guide.xml
+748	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_tv_guide_jds.xml
+1924	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_video_quality.xml
+3744	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_vp_audio_language.xml
+844	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_vp_favourite.xml
+1976	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_vp_settings.xml
+562	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_warning.xml
+2744	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_wifi_off.xml
+1896	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_write_review_mic.xml
+2358	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/ic_write_review_voice.xml
+474	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/icon_reminder_bell.xml
+1346	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/icon_reminder_clock.xml
+155363	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/jio_halo_frame_2.png
+1831	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/jio_logo_circle.xml
+1159	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/jio_logo_tvplus.xml
+1928	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/jio_search_mic.xml
+2037	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/jiotvplus_logo.xml
+2314	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/jiotvplus_logo_dark.xml
+505	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/jiotvplus_more_music.xml
+815	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/jiotvplus_more_news_icon.xml
+919	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/jiotvplus_more_specials.xml
+2194	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/jiotvplus_more_sports.xml
+1637	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/l_slot.xml
+1518	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/logo_jiotvplus.xml
+346	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/media_player_pause.png
+636	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/media_player_play.png
+793	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/more_news_jds.xml
+1657	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/new_btn_clear.xml
+574	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/pause_icon_jds.xml
+1315	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/pdp_watchlist_icon_jds_new.xml
+1846	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/pdp_watchlist_icon_selected_jds.xml
+604	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/play_icon_jds.xml
+2165	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/player_land_resize_ic_jds.xml
+1437	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/player_lock_ic_jds.xml
+1586	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/player_pdp_resize_ic_jds.xml
+2001	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/player_settings_ic_jds.xml
+1624	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/player_unlock_ic_jds.xml
+1210	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/program_placeholder.xml
+2627	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/rewind_ten_icon_jds.xml
+3639	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/rewind_thirty_icon_jds.xml
+1933	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/settings_jds.xml
+2554002	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/splash_bg_collage.png
+2639770	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/splash_bg_collage_demo.png
+2092	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/support_jds.xml
+2567005	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/switch_collage_jiotvplus.png
+2466544	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/switch_collage_livetv.png
+672	assets/composeResources/jiotvplus2.composeapp.generated.resources/drawable/total_duration_drawable_start.xml
+343684	assets/composeResources/jiotvplus2.composeapp.generated.resources/font/jiotype_black.ttf
+342104	assets/composeResources/jiotvplus2.composeapp.generated.resources/font/jiotype_bold.ttf
+377	assets/composeResources/jiotvplus2.composeapp.generated.resources/font/jiotype_font.xml
+344804	assets/composeResources/jiotvplus2.composeapp.generated.resources/font/jiotype_light.ttf
+344964	assets/composeResources/jiotvplus2.composeapp.generated.resources/font/jiotype_light_italic.ttf
+342228	assets/composeResources/jiotvplus2.composeapp.generated.resources/font/jiotype_medium.ttf
+343152	assets/composeResources/jiotvplus2.composeapp.generated.resources/font/jiotype_medium_italic.ttf
+2161	assets/composeResources/jiotvplus2.composeapp.generated.resources/values/strings.commonMain.cvr
+13857	assets/dexopt/baseline.prof
+1329	assets/dexopt/baseline.profm
+18118	assets/md.json
+```
+
+## APPENDIX D: DECODED COMPOSE MULTIPLATFORM STRINGS (`strings.commonMain.cvr`)
+
+| Key | Decoded Value |
+| :--- | :--- |
+| `check_status_failure_message` | Unable to verify payment. / Please contact support or try again later. |
+| `check_status_pending_message` | Payment is still pending. / Please check again. |
+| `check_status` | Check Status |
+| `classic_tv_unsub_text` | This channel is not part of your current subscription. Upgrade your Jio Home plan to start watching. |
+| `free_trial_celebration_content_description` | Free Trial |
+| `free_trial_days_remaining` | Free Trial : %d Days Left |
+| `free_trial_expired_mini_epg` | Free Trial Expired |
+| `free_trial_expired_playback_message` | Your free trial is over. Press OK to upgrade. |
+| `free_trial_lock_content_description` | Channel locked — Free Trial expired |
+| `not_subscribed_message` | Looks like your access hasn\'t been updated yet. Don\'t worry, try again in a few minutes! |
+| `plan_upgrade_cta_content_description` | Upgrade your plan to watch this channel |
+| `plan_upgrade_cta` | Upgrade Plan |
+| `plan_upgrade_success` | Plan Upgrade Successful |
+| `subscription_activated_subtitle` | Enjoy unlimited entertainment! |
+| `subscription_header_for_AFS` | Your current subscription does not include %1$s! Upgrade now by visiting www.jio.com or downloading the MyJio app on your phone for seamless access to this channel. |
+| `subscription_header_text_1` | Your current subscription does not include %1$s! Scan the QR code to upgrade and get access to this channel. |
+| `subscription_internet_unavailable` | Internet connection unavailable |
+| `subscription_provider_fallback` | this channel |
+| `subscription_qr_content_description` | Subscription QR code |
+| `subscription_rail_live` | Live Channels You Watch |
+| `subscription_rail_more_like` | People Also Watched |
+| `subscription_retry` | Retry |
+| `subscription_success_msg` | Access granted! You can now enjoy %1$s |
+
+## APPENDIX E: APP-OWNED `models.*` CLASSES (170 non-serializer entries)
+
+```
+classes5.dex	ActiveSubscriptions
+classes5.dex	ActiveSubscriptions$Data
+classes5.dex	ActiveSubscriptions$FreeTrial
+classes5.dex	AvailableVersion
+classes5.dex	Broadcaster
+classes5.dex	CategoryModel
+classes5.dex	Channel
+classes5.dex	ChannelListResponse
+classes5.dex	ClassicTvGuideCategoriesResponse
+classes5.dex	ClassicTvGuideFilter
+classes5.dex	ClassicTvGuideFiltersData
+classes5.dex	ConfigData
+classes5.dex	ContentMetadataResponse
+classes5.dex	ContentMetadataResponse$EpisodeData
+classes5.dex	ContentMetadataResponse$SeasonFilter
+classes5.dex	ContentMetadataResponse$StarcastDetail
+classes5.dex	CuratedFilter
+classes5.dex	CurrentProgram
+classes5.dex	Data
+classes5.dex	DeepLink
+classes5.dex	Details
+classes5.dex	DrawerItem
+classes5.dex	FeedbackConf
+classes5.dex	FeedbackQuestion
+classes5.dex	ForceUpdate
+classes5.dex	FttxSelectionItem
+classes5.dex	Genre
+classes5.dex	GenrePageModel
+classes5.dex	GenrePageModel$Data
+classes5.dex	GenrePageModel$Data$Genre
+classes5.dex	GenrePageModel$Data$SortOption
+classes5.dex	InAppConfigModel
+classes5.dex	InstalledApp
+classes5.dex	JioTvPlusConfig
+classes5.dex	JioTvPlusConfig$Data
+classes5.dex	JioTvPlusConfig$Data$Ads
+classes5.dex	JioTvPlusConfig$Data$Ads$Splash
+classes5.dex	JioTvPlusConfig$Data$AvailableAppLogos
+classes5.dex	JioTvPlusConfig$Data$CuratedChannelRailConf
+classes5.dex	JioTvPlusConfig$Data$Epg
+classes5.dex	JioTvPlusConfig$Data$FeedbackConf
+classes5.dex	JioTvPlusConfig$Data$FeedbackQuestion
+classes5.dex	JioTvPlusConfig$Data$HotKey
+classes5.dex	JioTvPlusConfig$Data$Interactivity
+classes5.dex	JioTvPlusConfig$Data$Jiotv
+classes5.dex	JioTvPlusConfig$Data$LanguageAndCode
+classes5.dex	JioTvPlusConfig$Data$Nonsubscriber
+classes5.dex	JioTvPlusConfig$Data$ParentalControlConfig
+classes5.dex	JioTvPlusConfig$Data$ParentalControlConfig$RestrictionOption
+classes5.dex	JioTvPlusConfig$Data$ProviderLogos
+classes5.dex	JioTvPlusConfig$Data$ProviderWatermarks
+classes5.dex	JioTvPlusConfig$Data$PushNotification
+classes5.dex	JioTvPlusConfig$Data$ScreenTopTemplate
+classes5.dex	JioTvPlusConfig$Data$ScreenTopTemplate$Music
+classes5.dex	JioTvPlusConfig$Data$Search
+classes5.dex	JioTvPlusConfig$Data$SliderDynamic
+classes5.dex	JioTvPlusConfig$Data$SliderDynamic$Favorite
+classes5.dex	JioTvPlusConfig$Data$SliderDynamic$Recommendation
+classes5.dex	JioTvPlusConfig$Data$SliderDynamic$Reminder
+classes5.dex	JioTvPlusConfig$Data$SliderDynamic$Rentals
+classes5.dex	JioTvPlusConfig$Data$SliderDynamic$Resumewatch
+classes5.dex	JioTvPlusConfig$Data$SliderDynamic$SiglyRecommendation
+classes5.dex	JioTvPlusConfig$Data$SliderDynamic$SiglyRecommendation$Carousal
+classes5.dex	JioTvPlusConfig$Data$SliderDynamic$Visibility
+classes5.dex	JioTvPlusConfig$Data$SliderDynamic$Watchlist
+classes5.dex	JioTvPlusConfig$Data$SliderDynamic$Watchlist$Category
+classes5.dex	JioTvPlusConfig$Data$SpecsLogo
+classes5.dex	JioTvPlusConfig$Data$WidevineUrls
+classes5.dex	JioTvPlusConfig$Data$Xray
+classes5.dex	JioTvPlusConfigKt
+classes5.dex	JioTvPlusExchangeTokenResponse
+classes5.dex	Language
+classes5.dex	LiveTVFlag
+classes5.dex	MessageOnSseComplete
+classes5.dex	MorelikeRecommendationEnabled
+classes5.dex	NextProgram
+classes5.dex	NonJioNetworkConfig
+classes5.dex	OnClick
+classes5.dex	ParentalControl
+classes5.dex	ParentalControlPreferenceRequest
+classes5.dex	ParentalControlPreferenceResponse
+classes5.dex	ParentalControlPreferenceResponse$DevicePreference
+classes5.dex	ParentalControlPreferenceResponse$PreferenceData
+classes5.dex	ParentalControlSaveResponse
+classes5.dex	ParentalDeviceInfo
+classes5.dex	ParentalDeviceInfoDetails
+classes5.dex	ParentalDevicePlatform
+classes5.dex	ParentalOtpSendRequest
+classes5.dex	ParentalOtpSendResponse
+classes5.dex	ParentalOtpVerifyRequest
+classes5.dex	ParentalOtpVerifyResponse
+classes5.dex	PlaybackRequest
+classes5.dex	PlaybackResponse
+classes5.dex	PlaybackResponse$Data
+classes5.dex	PlaybackResponse$Data$Ads
+classes5.dex	PlaybackResponse$Data$Ads$End
+classes5.dex	PlaybackResponse$Data$Ads$Mid
+classes5.dex	PlaybackResponse$Data$Ads$Pre
+classes5.dex	PlaybackResponse$Data$Credits
+classes5.dex	PlaybackResponse$Data$DeeplinkDetails
+classes5.dex	PlaybackResponse$Data$Fps
+classes5.dex	PlaybackResponse$Data$M3u8
+classes5.dex	PlaybackResponse$Data$Mpd
+classes5.dex	PlaybackResponse$Data$SonyVodStitchAdsCpCustomerID
+classes5.dex	PlaybackResponse$Data$VodStitchAds
+classes5.dex	Promotion
+classes5.dex	PromotionalScreen
+classes5.dex	Question
+classes5.dex	Restriction
+classes5.dex	RmnEmailResponse
+classes5.dex	RmnEmailResponse$UserDetails
+classes5.dex	ScreenModel
+classes5.dex	ScreenModel$Data
+classes5.dex	ScreenModel$Data$Item
+classes5.dex	ScreenModel$Data$Item$ContentType
+classes5.dex	ScreenModel$Data$Item$CurrentProgram
+classes5.dex	ScreenModel$Data$Item$DeepLink
+classes5.dex	ScreenModel$Data$Item$OnClick
+classes5.dex	ScreenModel$Data$Item$Trailer
+classes5.dex	ScreenModel$Data$NextProgram
+classes5.dex	ScreenModel$Data$Template
+classes5.dex	ScreenModel$Metadata
+classes5.dex	ScreenModel$Pagination
+classes5.dex	SearchAutocompleteResponse
+classes5.dex	SearchAutocompleteResponse$AutocompleteItem
+classes5.dex	SearchConfig
+classes5.dex	SendOtpResponse
+classes5.dex	SendOtpResponse$FttxId
+classes5.dex	SendOtpResponse$FttxId$Product
+classes5.dex	SendOtpResponse$FttxId$Product$Identifier
+classes5.dex	Setting
+classes5.dex	SortByOption
+classes5.dex	SpecialEvent
+classes5.dex	SseMessageType
+classes5.dex	SseMeta
+classes5.dex	SseResponse
+classes5.dex	SseSearchEvent
+classes5.dex	SseSearchEvent$Cancelled
+classes5.dex	SseSearchEvent$Chunk
+classes5.dex	SseSearchEvent$Completed
+classes5.dex	SseSearchEvent$Failed
+classes5.dex	SseSearchEvent$Started
+classes5.dex	SseSearchModelsKt
+classes5.dex	SsoRefreshDeviceInfo
+classes5.dex	SsoRefreshDeviceInfoDetails
+classes5.dex	SsoRefreshDevicePlatform
+classes5.dex	SsoRefreshRequest
+classes5.dex	SsoTokenRefreshResponse
+classes5.dex	StarcastSearchData
+classes5.dex	StarcastSearchResponse
+classes5.dex	SwitchTvConfig
+classes5.dex	TVGuideFilterData
+classes5.dex	TextAlignment
+classes5.dex	ThumbData
+classes5.dex	Trailer
+classes5.dex	TrailerResponse
+classes5.dex	TrailerResponse$Data
+classes5.dex	UserContentData
+classes5.dex	UserContentDataResponse
+classes5.dex	VendorInfo
+classes5.dex	VerifyOtpRequest
+classes5.dex	VerifyOtpRequest$DeviceInfo
+classes5.dex	VerifyOtpRequest$DeviceInfo$Info
+classes5.dex	VerifyOtpRequest$DeviceInfo$Info$Platform
+classes5.dex	VerifyOtpResponse
+classes5.dex	VerifyOtpResponse$PackageMapping
+classes5.dex	VerifyOtpResponse$SessionAttributes
+classes5.dex	VerifyOtpResponse$SessionAttributes$Profile
+classes5.dex	VerifyOtpResponse$SessionAttributes$User
+classes5.dex	VideoProfile
+```

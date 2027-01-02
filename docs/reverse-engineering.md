@@ -74,7 +74,7 @@ These names show that the APK's data model surface anticipates these concepts. T
 
 ## Current analysis boundary
 
-The available workspace has no JADX, apktool, baksmali, or equivalent DEX decompiler installed. The current pass therefore stops at archive/manifest and DEX string/type/class-table evidence. Method-level call-site mapping remains pending; do not implement service requests from model names alone.
+The workspace has no JADX, apktool, baksmali, or equivalent full DEX decompiler installed. A lightweight parser has since been used to resolve selected code-item invoke references and string constants. It provides limited method-level call-site evidence but does not reconstruct complete Kotlin source, control flow, runtime values, or every indirect call. See the method-level section below and the dedicated flow notes.
 ## Method-reference tracing (2027-01-01)
 
 A lightweight DEX code-item scan was used to resolve selected invoke instructions from the app-owned `MainActivity` and `JioTvPlusApplication` methods. This is stronger than string-table evidence, but it is not a full decompilation and does not reconstruct every branch or runtime value.
@@ -101,3 +101,24 @@ Field tables were read from DEX class-data/field-id tables. The following names 
 - `AppBuildConfig` and `EnvironmentConfig` expose getters for auth, config, token-service, user-service, parental-OTP, recommendation, and legacy API base categories, as well as API-version, platform-header, feature-code, and dynamic-base settings. Actual values are intentionally not copied into this public document.
 
 These findings make auth, device identity, channel entitlement, and playback separate integration concerns. The clean-room app must not manufacture credentials, ignore premium/restriction flags, or bypass service-side device or DRM decisions. Only use official account flows and responses actually issued to the user.
+
+
+## Method-level call-site analysis (2027-01-02)
+
+The earlier string/type-only analysis boundary has been extended with a lightweight DEX code-item scan. The workspace still does not have JADX/apktool, so this is not a full decompilation. The scan resolved selected invoke instructions and method references in app-owned code; obfuscated identifiers are recorded where needed for reproducibility.
+
+Confirmed findings:
+
+- The app-owned network client is the obfuscated class `LJ1/p2`. Its traced methods use Ktor request builders/statements and typed response deserialization. The app-owned request paths traced in this pass are Ktor-based; Retrofit symbols also exist in the APK but were not the request builder used by these traced methods.
+- OTP send (`LJ1/p2.g0`) and OTP verify (`LJ1/p2.k0`) construct POST requests and use the explicit device-type value `phone`. Their response types are `SendOtpResponse` and `VerifyOtpResponse`. The call sites include coroutine workers `LJ1/k2` and `LJ1/R5`, respectively.
+- A separate token exchange method (`LJ1/p2.h`) expects `JioTvPlusExchangeTokenResponse`; SSO refresh (`LJ1/p2.X`) expects `SsoTokenRefreshResponse`. A second refresh-style method (`LJ1/p2.W`) is present; its relationship to the SSO refresh method remains to be mapped.
+- The same client has request methods whose response types identify channel lists, screen payloads, EPG/TV-guide filters, metadata, subscriptions, and playback. Several request builders contain TV-oriented device/platform markers. Therefore phone OTP construction must not be treated as proof of phone playback authorization.
+- The playback request method (`LJ1/p2.y`) accepts `PlaybackRequest` and expects `PlaybackResponse`. App-owned player code consumes the response and builds Media3 players. The player code constructs progressive, HLS, and DASH media sources and prepares them for playback.
+- `LJ1/X6.m` probes Android DRM capability using `MediaDrm.isCryptoSchemeSupported`, creates a `MediaDrm` instance, reads a property, and releases it. This is a capability probe, not proof of a licence exchange.
+- No app-owned invocation of Media3 `MediaItem.DrmConfiguration.Builder` or `DefaultDrmSessionManager.Builder` was identified in this pass. A helper, reflection path, or code path not covered by this lightweight scan remains possible; licence configuration/acquisition is therefore **unverified**, not declared absent.
+- `JioTvPlusApplication.onCreate()` initializes Firebase App Check and Remote Config. The App Check initializer references the Play Integrity provider factory and a debug provider factory. Remote Config has fetch/activate, real-time update, and local-default fallback paths.
+- `MainActivity.onResume()` and `onStop()` call Media3 play/pause methods through the app's player state. The Activity also handles TV/remote key events and launch intents.
+
+Security handling: request paths, backend host values, API keys, signatures, tokens, cookies, and user data are deliberately omitted from this public repository. The supplied APK contains credential-like static constants and session fields; do not copy them into source, docs, logs, or prompts.
+
+The detailed evidence ledger is split into [authentication](authentication-flow.md), [catalogue and EPG](catalogue-and-epg-flow.md), and [playback](playback-flow.md) notes. Each document distinguishes confirmed call-site evidence from unresolved compatibility questions.
