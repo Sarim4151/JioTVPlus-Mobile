@@ -35,14 +35,19 @@ In `smali_classes5/J1/L9.smali`, `.method public static final j(...)` (`L32120�
 - **`Y1/I.smali:230` (`HomeScreen.kt:93`) → `composables/o4.d` (`L515`, `MainContent.kt:121`):**
   - **`o4.smali:3134–3189` (`ANDROID_TV` check) — CONFIRMED:** Computes:
     `v15 = !containsIgnoreCase(LJ1/a->b, "ANDROID_TV") && (config?.data?.getShowLayerCorousel() == true)`
-    It does **not** directly gate `BottomNavigationBar`, and because `!isAndroidTv` covers both `ANDROID_PHONE` and `ANDROID_TABLET`, it is **not phone-only**.
+    `v15` is checked at `L3447` (`if-eqz v15, :cond_34`) and `L3541` (`if-eqz v15, :cond_35`) — it controls the **layer carousel**, **not** `BottomNavigationBar`, and covers both phones and tablets.
   - **`o4.a` — `BottomNavigationBar (MainContent.kt:720)` (`L7 / L217`):** Only **2 callers** in `smali_classes5`:
-    - **`X1/h.smali:628`** (`MainContent.<anonymous>.<anonymous> (MainContent.kt:348)`) — the **only** real UI call site.
+    - **`X1/h.smali:628`** (`MainContent.<anonymous>.<anonymous> (MainContent.kt:348)`) — the **only** real UI call site. Reads `LX1/h;->b:Z` (`L496`, passed from `o4.d` param `p8` at `o4.smali:4293`). When `false` (`if-nez v2, :cond_9`, `L501`), renders `o4.a(items, selectedIndex, LJ1/i0)`. When `true`, skips `BottomNavigationBar` completely.
     - **`Y1/f.smali:195`** — compiler-generated Compose recomposition wrapper (returns `LR2/D;->a`).
+- **Existing screen-size / Compose window checks (CONFIRMED):**
+  - Across `com/jio/jioplay/`, `J1/`, `X1/`, and `Y1/`:
+    - `smallestScreenWidthDp`: **0 matches**
+    - `screenWidthDp`: **0 matches**
+    - `WindowSizeClass`: **0 matches**
+    - `getLocalConfiguration()`: **1 match** (`composables/kb.smali:4214`)
 - **Comparison with `J1/a.smali`, `MainActivity.smali`, and `v77`:**
   - Every traced `"ANDROID_TV"` check (`MainActivity.smali:2160–2192`, `J1/L9.smali:34280–34296`, `J1/U5.smali:28142–28156`, `J1/m5.smali:278–298`, `o4.smali:3134–3189`) treats all non-TV devices (phones **and** tablets) identically.
-  - **Explicit patch decision:** **No safe, isolated phone-only Smali patch is proven.** Missing evidence: the condition guarding `X1/h.smali:482–628`, downstream consumers of `v15` in `o4.d`, and full layout constants inside `B1.a`/`o4.a`.
-  - **Runtime-unverified:** Live rendering, auth, Widevine licensing, and streaming on physical phones.
+  - **Explicit patch decision:** **No safe, isolated phone-only Smali patch is proven yet.** Exact remaining missing evidence: what callers pass into `o4.d` param `p8` (controlling `BottomNavigationBar` visibility), what `composables/kb.smali:4214` reads from `LocalConfiguration`, exact layout constants inside `B1.a`/`o4.a`, and all runtime auth/DRM/streaming behavior.
 
 ---
 
