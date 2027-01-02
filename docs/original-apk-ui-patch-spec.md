@@ -40,11 +40,15 @@ In `smali_classes5/J1/L9.smali`, `.method public static final j(...)` (`L32120�
     - **`X1/h.smali:628`** (`MainContent.<anonymous>.<anonymous> (MainContent.kt:348)`) — the **only** real UI call site. Reads `LX1/h;->b:Z` (`L496`, passed from `o4.d` param `p8` at `o4.smali:4293`). When `false` (`if-nez v2, :cond_9`, `L501`), renders `o4.a(items, selectedIndex, LJ1/i0)`. When `true`, skips `BottomNavigationBar` completely.
     - **`Y1/f.smali:195`** — compiler-generated Compose recomposition wrapper (returns `LR2/D;->a`).
   - **Callers of `o4.d` (`MainContent.kt:121`) — ALL 2 traced:**
-    - **`Y1/I.smali:515`** (`HomeScreen.kt:93`) — passes `v24` as `p8`, read from **`MutableState<Boolean>` (`v6`)** at `Y1/I.smali:380–401`, with setter lambda `LZ1/j(25, v6)` passed as `p9` (`v25`). `LZ1/j.smali` is a shared `packed-switch` `Function1<Boolean, Unit>` calling `MutableState.setValue(p1)`. Inside `o4.d`, `p9` is forwarded at `L4289` (to `LX1/h.<init>` alongside `p8`, feeding `LJ1/i0` `BottomNavigationBar` click handling), `L4323`, `L4380`, and `L4915`. **`p8` is therefore a dynamic UI visibility toggle, NOT a phone/tablet/TV check.**
+    - **`Y1/I.smali:515`** (`HomeScreen.kt:93`) — passes `v24` as `p8`, read from **`MutableState<Boolean>` (`v6`)** at `Y1/I.smali:380–401`, with setter lambda `LZ1/j(25, v6)` passed as `p9` (`v25`). `LZ1/j.smali` is a shared `packed-switch` `Function1<Boolean, Unit>` calling `MutableState.setValue(p1)`. Inside `o4.d`, `p9` is forwarded to:
+      - `L4289` → **`LX1/h.<init>`** (alongside `p8`, feeding `LJ1/i0` `BottomNavigationBar` click handling).
+      - `L4323, L4380` → **`composables/Y3.<init>`** (wrapped in `rememberComposableLambda` at `L4398`).
+      - `L4915` → **`LR1/e.<init>`** (recomposition wrapper).
+      - **`p8` is therefore a dynamic UI visibility toggle, NOT a phone/tablet/TV check.**
     - **`R1/e.smali:272`** — compiler-generated Compose recomposition wrapper forwarding `LR1/e;->e:Z`.
-- **Actual layout dimensions recovered (static):**
-  - `B1.a` (`DrawerContent.kt:66`): uses `SizeKt.fillMaxHeight$default` (`L329`). No hardcoded width/padding literals appear before `L560`.
-  - `o4.a` (`BottomNavigationBar`, `MainContent.kt:720`): delegates actual bar/item `Dp` layout to `composables/a8.<init>(selectedIndex, onClick, items)` inside `rememberComposableLambda` (no inline `Dp` literals in `o4.smali:7–450`).
+- **Actual layout dimensions recovered (static, no invented values):**
+  - `composables/a8.smali` (`876` lines, `BottomNavigationBar` items): **0** inline `Dp.constructor-impl`, `SizeKt`, or `PaddingKt` calls — exact bar/item dimensions are unresolved (likely Material 3 defaults or delegated).
+  - `composables/B1.smali` (`5,246` lines, `DrawerContent.kt`): responsive `fillMaxHeight$default` (`L329`), `fillMaxWidth$default` (`L822, L2095, L3378, L4303, L5006`), `padding-3ABfNKs` (`L1299, L4322, L5029`), `padding-qDBjuR0` (`L1414, L2248`), `padding-VpY3zN4$default` (`L3397`), `size-3ABfNKs` (`L1724, L2530, L2798, L3073, L3961`), and `width-3ABfNKs` (`L2597`). Exact float `Dp` arguments were not directly adjacent as `const/high16` literals and remain **explicitly unresolved**.
 - **Existing screen-size / Compose window checks (CONFIRMED):**
   - Across `com/jio/jioplay/`, `J1/`, `X1/`, and `Y1/`:
     - `smallestScreenWidthDp`: **0 matches**
