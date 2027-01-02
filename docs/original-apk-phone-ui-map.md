@@ -1,0 +1,95 @@
+# Original APK Phone UI Map — JioTV+ 6.0.10
+
+> **Stage:** Read-only static Smali / resource / manifest mapping. **No** original APK, DEX, or Smali files have been modified in this task.
+> **Source binary inspected (outside Git):** `/sdcard/Download/Telegram/base.apk` (`com.jio.media.jiotvplus` `6.0.10` / `versionCode 6010`, SHA-256 `01f4e6c06b60a5226836c39ff1a757786061292370be20cd78e6817820c22384`).
+> **Evidence boundary:** Every entry below is **static analysis only**. **Zero** runtime execution, live login, backend authorization, DRM licensing, or streaming has been verified.
+
+---
+
+## 1. Main Activity & Application Initialization
+
+| Component | Exact Smali Path | Key Static Findings |
+| --- | --- | --- |
+| `JioTvPlusApplication` | `smali_classes5/com/jio/jioplay/jiotvplustwo/JioTvPlusApplication.smali` | Initializes `p061l0.D.f27269a`, `AppCheckInitializer.initialize(this, false)`, Crashlytics, `RemoteConfigManager.initialize(false)`, `M0.b.f5470b = new C0233a(...)` (`J1/a.smali`), `n2.d` allowlist, `p115w2.b` prefs, Coil 3, `AnalyticsLib` |
+| `MainActivity` | `smali_classes5/com/jio/jioplay/jiotvplustwo/MainActivity.smali` | Manifest (`AndroidManifest.xml:56`): `exported="true"`, `launchMode="singleTask"`, `configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density"`. Only `setRequestedOrientation` call in `J1/` or `com/` is at `MainActivity.smali:2192` |
+| Manifest features | `AndroidManifest.xml:9–23` | All 15 `<uses-feature>` entries (including `android.software.leanback` line 9 and `android.hardware.touchscreen` line 10) already have `android:required="false"` |
+
+---
+
+## 2. Original TV Navigation & Screen Routing
+
+- **Root Compose host:** `smali_classes5/J1/T0.smali` exposes `static final a: ComposableLambda` (instantiating `LA2/b;-><init>(6)` with key `0x757d3a8d`).
+- **Main ViewModel / state holder:** `smali_classes5/J1/U5.smali`
+  - Contains `"ANDROID_TV"` check at line `28146`.
+  - Handles D-pad / TV remote keys: `S2(digit)`, `O2(+1/-1)` (400 ms throttle), `J3()` / `M3(u5, 3)`, and routes channel playback through `U5.D0` → `LJ1/p2.y`.
+- **Deep-link bus:** `J1.R9` (`R9.f2703e`, sealed routes `p032f2.{a..g}` including `open.settings` and voice search `p032f2.e`).
+- **Other `"ANDROID_TV"` checks in `J1/`:** `J1/L9.smali:34288`, `J1/m5.smali:286`, `J1/a.smali:39,270`.
+
+---
+
+## 3. Existing Phone-Compatible Screens & Device Classifier
+
+- **Device classifier:** `smali_classes5/J1/a.smali`
+  - Computes diagonal screen inches from `DisplayMetrics.widthPixels / xdpi` and `heightPixels / ydpi` (lines `172–187`).
+  - Compares against `7.0` (`0x401c000000000000L`, line `202`):
+    - `>= 7.0"` → `"ANDROID_TABLET"` (line `209`)
+    - `< 7.0"` → `"ANDROID_PHONE"` (line `215`)
+    - Fallback / TV box → `"ANDROID_TV"` (lines `39, 270`)
+- **Existing `HomeScreen.kt` Compose lambdas confirmed in Smali:**
+  - `smali_classes5/J1/Z7.smali:879` — `"com.jio.jioplay.jiotvplustwo.composables.HomeScreen.<anonymous> (HomeScreen.kt:74)"` (instantiated in `smali_classes5/J1/L9.smali:11971,11985` and `smali_classes5/a2/v.smali:1608,1616`)
+  - `smali_classes5/Y1/I.smali:230` — `"com.jio.jioplay.jiotvplustwo.composables.HomeScreen.<anonymous> (HomeScreen.kt:93)"`
+- **Important absence:** `smallestScreenWidthDp` does **not** appear anywhere in `smali_classes5` (0 matches). Layout adaptation in the original build uses the diagonal classifier (`J1/a.smali`) and Android `sw600dp` resource qualifiers rather than an explicit Compose `smallestScreenWidthDp < 600` check.
+
+---
+
+## 4. Compose Navigation Entry Points & Key UI Classes
+
+| Role | Smali Path | Notes |
+| --- | --- | --- |
+| Root Compose lambda | `smali_classes5/J1/T0.smali` → `LA2/b` (`case 6`) | Mounted inside `MainActivity` `ComposeView` |
+| Main screen host & rails | `smali_classes5/J1/L9.smali` | Instantiates `LJ1/Z7` (`HomeScreen.kt:74`) and hosts `"ANDROID_TV"` layout branches |
+| Home screen composable lambdas | `smali_classes5/J1/Z7.smali`, `smali_classes5/Y1/I.smali` | Existing `HomeScreen.kt` lambdas to inspect for phone touch layout |
+| Secondary Compose caller | `smali_classes5/a2/v.smali` | Also constructs `LJ1/Z7` (`line 1608`) |
+| Embedded preview player UI | `composables.N1` (`EmbeddedVideoPlayer.android.kt:206`) | Touch/layout sizing only; leave playback logic untouched |
+
+---
+
+## 5. Screen-Size & Orientation Resource Variants
+
+Found in decoded `res/`:
+- `res/layout-sw600dp/`: `design_layout_snackbar.xml`, `mtrl_layout_snackbar.xml`
+- `res/values-sw600dp/`: `dimens.xml`, `integers.xml`, `styles.xml`
+- `res/layout-land/`, `res/values-land/`, `res/values-h360dp-land/`, `res/values-h480dp-land/`, `res/values-w320dp-land/`, `res/values-w600dp-land/`
+
+No custom JioTV+ phone-specific XML layout tree exists outside Material/AppCompat `sw600dp` qualifiers; the app UI is rendered in Compose.
+
+---
+
+## 6. Player-Screen UI Elements (Present in Audited Build)
+
+These unobfuscated classes already exist in `smali_classes5/A2/` (part of the audited build's repackaging indicators):
+- `A2/GestureController.smali` — touch gesture overlay (`AudioManager`, HUD `LinearLayout`/`TextView`, brightness/volume tracking)
+- `A2/GestureHudHide.smali` — auto-hide `Runnable` for the gesture HUD `View`
+- `A2/ResizeReset.smali` — resets `PlayerView` resize mode
+- `A2/QualityBoost.smali` — hooks `J1.X6.a()` (`boostMeter` sets `15,000,000` bps initial estimate; `boostPlayer` sets `Integer.MAX_VALUE` size/bitrate caps)
+
+**Note:** Touch/overlay adjustments should stay strictly in UI layers (`GestureController` / player overlay composables) without modifying `p125y2.C2927k`, `C0401p2.y`, or Widevine callbacks (`p125y2.{r,q,t,C2922f}`).
+
+---
+
+## 7. Minimal UI-Only Patch Plan
+
+### Safe to Modify (UI / Layout / Touch Only)
+1. **`MainActivity.smali:2192`** — Allow responsive portrait/landscape (`UNSPECIFIED` / user-toggled fullscreen) on phone screens instead of forcing landscape when not on a TV box.
+2. **`smali_classes5/J1/L9.smali` / `J1/Z7.smali` / `Y1/I.smali`** — Phone-friendly spacing, touch targets, scroll direction, and bottom/compact navigation when the screen is narrow (keeping existing D-pad/TV navigation intact for large screens).
+3. **`smali_classes5/A2/GestureController.smali` & `GestureHudHide.smali`** — Refine touch gestures and HUD sizing only if retained after provenance review.
+4. **`AndroidManifest.xml`** — Keep all existing `required="false"` `<uses-feature>` entries and `configChanges` intact (do **not** weaken unrelated security flags).
+
+### MUST Remain Untouched
+- `JioTvPlusApplication.smali` & `appcheck.AppCheckInitializer` (Play Integrity)
+- `J1/C0401p2.smali`, `J1/C0412q2.smali`, `AbstractC0422r2.smali` (Ktor auth, OTP, token refresh, catalogue, EPG, search, favourites, entitlement, parental control)
+- `n2.d` domain allowlist & `p028e2.c` SPKI certificate pinning
+- `p115w2.b` session/token storage semantics
+- `p061l0/p.j` & `AppBuildConfig.platformHeader` (do **not** spoof backend device classification)
+- `p125y2.C2927k`, `p125y2.{r,q,t,C2922f,n}` (Media3 source selection, Widevine DRM, `SimpleCache`)
+- `J1/U5.smali` core state/playback dispatch (`D0` → `p2.y`) and remote-key handlers (`S2`, `O2`, `J3`, `M3`)

@@ -17,7 +17,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.IOException
-import java.lang.reflect.Proxy
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 
 /**
  * Direct unit tests against the actual production
@@ -28,17 +29,11 @@ class RedirectValidatingHttpDataSourceTest {
     private val policy = PlaybackUrlPolicy(setOf("cdn.example.test"))
     private val validator = PlaybackRedirectValidator(policy)
 
-    private fun stubUri(raw: String): Uri = Proxy.newProxyInstance(
-        Uri::class.java.classLoader,
-        arrayOf(Uri::class.java)
-    ) { _, method, _ ->
-        when (method.name) {
-            "toString" -> raw
-            "hashCode" -> raw.hashCode()
-            "equals" -> false
-            else -> null
-        }
-    } as Uri
+    private fun stubUri(raw: String): Uri {
+        val uri = mock(Uri::class.java)
+        `when`(uri.toString()).thenReturn(raw)
+        return uri
+    }
 
     private class CountingTransferListener(
         private val throwOnStart: Boolean = false

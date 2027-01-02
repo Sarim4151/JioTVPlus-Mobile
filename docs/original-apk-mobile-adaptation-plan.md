@@ -1,9 +1,10 @@
 # Original APK Mobile Adaptation Plan — JioTV+ 6.0.10
 
-> **Stage:** Investigation & planning only (no APK, DEX, Smali, or Kotlin source code has been modified in this stage).
-> **Repository:** `Sarim4151/JioTVPlus-Mobile` · **Branch:** `analysis/deep-apk-flow` · **Baseline HEAD:** `9b38ceb48046da30a368b7064018b67694d90724`
+> **Stage:** Investigation & planning only (no APK, DEX, Smali, or original app code has been modified in this stage).
+> **Repository:** `Sarim4151/JioTVPlus-Mobile` · **Branch:** `analysis/deep-apk-flow` · **Baseline HEAD:** `60d1c185500adc6da102c565e07db2660560f714`
 > **PR #2:** Kept open, draft, and unmerged. `main` untouched.
-> **Current CI status note (explicitly disclosed):** Latest CI run **#50** currently has **3 failing tests** in `RedirectValidatingHttpDataSourceTest.kt:31`. This planning commit does not modify code or hide that failure.
+> **Static vs Runtime separation:** All findings below are **static evidence only** (from `docs/` and direct `apktool` decode of `/sdcard/Download/Telegram/base.apk`, SHA-256 `01f4e6c06b60a5226836c39ff1a757786061292370be20cd78e6817820c22384`). **Zero** live authentication, backend authorization, Widevine DRM licensing, or physical-device streaming has been runtime-verified.
+> **Prior CI failure note:** Run **#50** had 3 failing tests in `RedirectValidatingHttpDataSourceTest.kt:31` caused by `Proxy.newProxyInstance` on abstract `android.net.Uri`. Fixed in this commit using Mockito (pending independent CI re-verification).
 
 ---
 
@@ -168,14 +169,14 @@ Implications:
 - **Unmodified Play Store APK absent:** `/sdcard/Download/Telegram/base.apk` matches the audited SHA-256 (`01f4e6c0...`) and confirms `A2.{QualityBoost, GestureController, GestureHudHide, ResizeReset}` directly in smali, including `QualityBoost.boostMeter` (`0xe4e1c0` = `15,000,000` bps) and `boostPlayer` (`0x7fffffff` caps). No unmodified vendor APK is available to diff for other changes inside `classes5.dex`.
 - **493 JADX decompilation errors:** Complex Compose lambdas/coroutines (including exact `U5.D0` paths) require targeted smali inspection.
 - **Zero runtime verification:** Live `/config/v1`, OTP exchange, App Check enforcement, `x-platform` acceptance, `DeviceStatusData.playbackAllowed`/`isJioNetwork`, token TTLs, full `algo` enum, Widevine L1/L3/HDCP policy, and `A2.*` runtime effects are all unverified.
-- **Current CI failure (separate from this plan):** Latest CI run **#50** on `analysis/deep-apk-flow` has **3 failing tests** in `RedirectValidatingHttpDataSourceTest.kt:31`.
+- **Current CI note:** Run **#50** failed 3 tests in `RedirectValidatingHttpDataSourceTest.kt:31` (`Proxy` on abstract `android.net.Uri`); fix committed in this branch update and awaiting independent CI verification.
 
 ---
 
 ## 9. Staged Implementation Sequence
 
-1. **Stage 1 — Baseline binary verification (blocked until APK available):** Confirm target APK SHA-256, signature, DEX versions, split layout, and whether `A2.*` helpers belong to the target build or should be documented separately.
-2. **Stage 2 — Smali UI mapping:** Decode with `apktool`, inspect exact Compose navigation/orientation/screen-selection methods around `J1.T0.f2766a`, `J1.U5`, `J1.C0233a`, and `MainActivity` (without modifying `C0401p2`, `AppCheckInitializer`, `p125y2.*`, or backend headers).
+1. **Stage 1 — Baseline binary verification (static complete):** `/sdcard/Download/Telegram/base.apk` verified byte-for-byte against SHA-256 `01f4e6c0...`; `AndroidManifest.xml`, `A2.*` helpers, `HomeScreen.kt` references, and `J1/a.smali` inspected via `apktool` in scratch. Diffing against an unmodified official Play Store APK remains unavailable.
+2. **Stage 2 — Smali UI mapping (static complete — see [`docs/original-apk-phone-ui-map.md`](original-apk-phone-ui-map.md)):** Mapped exact Compose navigation, orientation, screen-selection, player-overlay, and resource-variant paths without modifying `C0401p2`, `AppCheckInitializer`, `p125y2.*`, or backend headers.
 3. **Stage 3 — Minimal UI/manifest patch set:** Keep `leanback` `required="false"`, apply narrow-screen phone layout/navigation/touch-gesture improvements, preserve D-pad TV navigation for large screens, and leave auth/catalogue/EPG/DRM bytecode untouched.
 4. **Stage 4 — Reproducible patch tooling (no APK committed):** Store only clean, documented patch scripts/diffs (never proprietary APK bytes, assets, or signing keys) with deterministic build/verification checks.
 5. **Stage 5 — Runtime boundary validation (outside automated CI):** Verify legitimate sign-in, catalogue, EPG, touch navigation, orientation, and authorized playback on the owner's authorized device/account without bypassing App Check, entitlements, or DRM.
