@@ -2,6 +2,7 @@
 
 > **Purpose:** Establish real, reproducible phone-UX evidence on the **unmodified** baseline APK before authorizing any UI-only Smali patch.
 > **Patch gate:** Per [`docs/original-apk-ui-patch-spec.md`](original-apk-ui-patch-spec.md), current status is **NO-GO for speculative Smali edits**. Only a reproducible phone-UX defect observed below may authorize a narrowly scoped UI-only patch.
+> **Latest phone findings:** See [`docs/phone-baseline-root-cause-analysis.md`](phone-baseline-root-cause-analysis.md) for the root-cause trace of the 5 reported baseline observations.
 
 ---
 
