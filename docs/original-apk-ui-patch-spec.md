@@ -47,8 +47,22 @@ In `smali_classes5/J1/L9.smali`, `.method public static final j(...)` (`L32120�
       - **`p8` is therefore a dynamic UI visibility toggle, NOT a phone/tablet/TV check.**
     - **`R1/e.smali:272`** — compiler-generated Compose recomposition wrapper forwarding `LR1/e;->e:Z`.
 - **Actual layout dimensions recovered (static, no invented values):**
-  - `composables/a8.smali` (`876` lines, `BottomNavigationBar` items): **0** inline `Dp.constructor-impl`, `SizeKt`, or `PaddingKt` calls — exact bar/item dimensions are unresolved (likely Material 3 defaults or delegated).
-  - `composables/B1.smali` (`5,246` lines, `DrawerContent.kt`): responsive `fillMaxHeight$default` (`L329`), `fillMaxWidth$default` (`L822, L2095, L3378, L4303, L5006`), `padding-3ABfNKs` (`L1299, L4322, L5029`), `padding-qDBjuR0` (`L1414, L2248`), `padding-VpY3zN4$default` (`L3397`), `size-3ABfNKs` (`L1724, L2530, L2798, L3073, L3961`), and `width-3ABfNKs` (`L2597`). Exact float `Dp` arguments were not directly adjacent as `const/high16` literals and remain **explicitly unresolved**.
+  - **`composables/a8.smali` (`876` lines, `BottomNavigationBar.<anonymous> (MainContent.kt:722)`):** Uses standard **Material 3 `NavigationBarKt.NavigationBarItem(...)`** (`L624`) and **`NavigationBarItemDefaults.colors-69fazGs(...)`** (`L405`). **No custom bar/item `Dp` dimensions are hardcoded** — bottom navigation uses Material 3 library defaults.
+  - **`composables/B1.smali` (`5,246` lines, `DrawerContent.kt`):** Uses responsive `fillMaxHeight$default` (`L329`) and `fillMaxWidth$default` (`L822, L2095, L3378, L4303, L5006`); `padding-3ABfNKs` (`L1299, L4322, L5029`) and `size-3ABfNKs` (`L1724, L3961`) derive their `Dp` arguments via `int-to-float` (`i2f`) from integer registers rather than inline `const/high16` float literals (exact integer sources marked unresolved).
+  - **`composables/Y3.smali` (`580` lines):** `MainContent.<anonymous>.<anonymous> (MainContent.kt:367)` — the sibling content slot rendered after `BottomNavigationBar` (`MainContent.kt:348`).
+
+---
+
+## 2b. Final Go / No-Go Decision
+
+- **Decision: NO-GO for speculative Smali edits right now.**
+- **Why (evidence-backed):**
+  1. `MainActivity.smali:2160–2192` **already** uses `SCREEN_ORIENTATION_UNSPECIFIED` (`-1`) for non-TV devices (`ANDROID_PHONE` / `ANDROID_TABLET`).
+  2. `AndroidManifest.xml:9–23` **already** marks all 15 `<uses-feature>` entries (including `leanback`) as `required="false"`.
+  3. `BottomNavigationBar` (`o4.a` / `composables/a8`) **already** uses standard Material 3 `NavigationBarItem` library defaults.
+  4. `DrawerContent` (`composables/B1.a`) **already** uses responsive `fillMaxHeight$default` / `fillMaxWidth$default` modifiers.
+  5. **No isolated, proven phone-UX defect exists in static bytecode alone** — patching `H7`, `P`, `L9`, `B1`, `o4`, `a8`, or `Y3` speculatively risks Compose slot-table corruption without proven benefit.
+- **When to switch to GO:** Only after runtime testing of the unmodified baseline on an actual phone identifies a concrete visual/touch defect (e.g., clipped HUD, wrong drawer width, or hidden `BottomNavigationBar`), at which point apply the single targeted UI-only `smallestScreenWidthDp < 600` patch outside protected classes.
 - **Existing screen-size / Compose window checks (CONFIRMED):**
   - Across `com/jio/jioplay/`, `J1/`, `X1/`, and `Y1/`:
     - `smallestScreenWidthDp`: **0 matches**
