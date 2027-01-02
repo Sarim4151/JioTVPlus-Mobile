@@ -49,6 +49,15 @@ sha256sum /sdcard/Download/Telegram/base.apk
 | 9 | **Catalogue & EPG** | Browse Live TV channels, categories, EPG guide, and search | Depends on live `/config/v1`, catalogue, and EPG backend responses |
 | 10 | **Playback & Controls** | Select an authorized channel; test play/pause, orientation, audio/subtitle tracks, and any gesture overlay (`A2.GestureController`) | Widevine L1/L3, `algo` policy, entitlements, and `checkdevicestatus` govern playback |
 
+### C. Targeted Follow-Up Checks (From Root-Cause Analysis)
+
+| # | Target Defect | Specific On-Device Check | What It Proves |
+| :-: | :--- | :--- | :--- |
+| 11 | **Bottom-nav dead taps** | Tap each tab (0, 1, 2, 3) **after** opening the drawer or dismissing any visible overlay (`U5.a4` / `LW1/X;->e`); note whether the ripple animation plays | Ripple plays = click reaches `NavigationBarItem` (state/rendering issue); no ripple = layer above bar intercepts touch |
+| 12 | **Digital TV initial tab** | Note the exact order of bottom-nav icons from left to right and any `DigitalTv` error text/spinner duration | Distinguishes `/config/v1` `getSliderDynamic()` ordering from a stuck Digital TV API request |
+| 13 | **Carousel auto-advance** | Leave Home idle for >10 s with no touch and note whether the hero pager advances after tapping inside or scrolling slightly | Distinguishes a permanently set gate (`composables/z.smali` `d/e/f/g`) from initial focus/drag pause |
+| 14 | **Low picture quality** | In the main fullscreen player, open the quality picker and record **all** offered resolutions (Auto, 480p, 720p, 1080p) and whether playback switches resolution or caps at 720p after a brief error/spinner | Separates server/DRM-offered variants & `J1/M6` 720p error-recovery cap from `A2.QualityBoost` ABR behavior |
+
 ---
 
 ## 3. Compact Defect / Results Template
