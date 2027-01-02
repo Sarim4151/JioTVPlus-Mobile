@@ -16,14 +16,22 @@
 
 ---
 
-## 2. Original TV Navigation & Screen Routing
+## 2. Original TV Navigation & Screen Routing (Verified Smali Branches)
 
 - **Root Compose host:** `smali_classes5/J1/T0.smali` exposes `static final a: ComposableLambda` (instantiating `LA2/b;-><init>(6)` with key `0x757d3a8d`).
+- **Orientation branch (`MainActivity.smali:2160–2192` — CONFIRMED):**
+  - Reads `LJ1/a;->b` and calls `Ly4/q;->N(p1, "ANDROID_TV", v0)` (case-insensitive substring check).
+  - If true: passes `v8` (`0` = `SCREEN_ORIENTATION_LANDSCAPE`) to `setRequestedOrientation(I)`.
+  - If false (`:cond_4`): passes `-1` (`SCREEN_ORIENTATION_UNSPECIFIED`) to `setRequestedOrientation(I)`.
+  - *Implication:* Phones classified as `ANDROID_PHONE` by `J1/a.smali` **already** receive `UNSPECIFIED` orientation. No `MainActivity.smali:2192` patch is required for standard phones.
 - **Main ViewModel / state holder:** `smali_classes5/J1/U5.smali`
-  - Contains `"ANDROID_TV"` check at line `28146`.
+  - `ANDROID_TV` check at lines `28142–28156`: reads `LJ1/a;->b`, compares via `Ly4/q;->N(..., "ANDROID_TV", v2)`, then inspects `ScreenModel$Data$Item.getContentType()`.
   - Handles D-pad / TV remote keys: `S2(digit)`, `O2(+1/-1)` (400 ms throttle), `J3()` / `M3(u5, 3)`, and routes channel playback through `U5.D0` → `LJ1/p2.y`.
+- **Other confirmed `"ANDROID_TV"` call sites in `J1/`:**
+  - `smali_classes5/J1/L9.smali:34280–34296`: calls `Li5/A;->K()LJ1/a;` → `LJ1/a;->a()Ljava/lang/String;` → `Ly4/q;->N(..., "ANDROID_TV", 1)` into boolean register `v77`.
+  - `smali_classes5/J1/m5.smali:278–298`: calls `Li5/A;->K()LJ1/a;` → reads `LJ1/a;->b` → `Ly4/q;->N(..., "ANDROID_TV", v0)` before inspecting `ScreenModel$Data$Item.getContentType()`.
+  - `smali_classes5/J1/a.smali:39,270`: constructor initializes default `"ANDROID_TV"` and checks for `com.jio.store` (`PackageManager.getPackageInfo`) before falling through to diagonal-size classification (`lines 172–215`).
 - **Deep-link bus:** `J1.R9` (`R9.f2703e`, sealed routes `p032f2.{a..g}` including `open.settings` and voice search `p032f2.e`).
-- **Other `"ANDROID_TV"` checks in `J1/`:** `J1/L9.smali:34288`, `J1/m5.smali:286`, `J1/a.smali:39,270`.
 
 ---
 
@@ -79,11 +87,13 @@ These unobfuscated classes already exist in `smali_classes5/A2/` (part of the au
 
 ## 7. Minimal UI-Only Patch Plan
 
-### Safe to Modify (UI / Layout / Touch Only)
-1. **`MainActivity.smali:2192`** — Allow responsive portrait/landscape (`UNSPECIFIED` / user-toggled fullscreen) on phone screens instead of forcing landscape when not on a TV box.
-2. **`smali_classes5/J1/L9.smali` / `J1/Z7.smali` / `Y1/I.smali`** — Phone-friendly spacing, touch targets, scroll direction, and bottom/compact navigation when the screen is narrow (keeping existing D-pad/TV navigation intact for large screens).
-3. **`smali_classes5/A2/GestureController.smali` & `GestureHudHide.smali`** — Refine touch gestures and HUD sizing only if retained after provenance review.
-4. **`AndroidManifest.xml`** — Keep all existing `required="false"` `<uses-feature>` entries and `configChanges` intact (do **not** weaken unrelated security flags).
+### Safe to Modify (UI / Layout / Touch Only — Hypothesis pending runtime test)
+1. **`smali_classes5/J1/L9.smali` (`v77` branch) / `J1/Z7.smali` / `Y1/I.smali`** — Phone-friendly spacing, touch targets, scroll direction, and compact navigation when `v77 == false` (keeping existing D-pad/TV navigation intact when `v77 == true`).
+2. **`smali_classes5/A2/GestureController.smali` & `GestureHudHide.smali`** — Refine touch gestures and HUD sizing only if retained after provenance review.
+3. **`AndroidManifest.xml`** — Keep all existing `required="false"` `<uses-feature>` entries and `configChanges` intact (do **not** weaken unrelated security flags).
+4. **`MainActivity.smali:2192`** — Confirmed **no change needed** for devices classified as `ANDROID_PHONE` / `ANDROID_TABLET` (already passes `-1` = `SCREEN_ORIENTATION_UNSPECIFIED`).
+
+See [`docs/original-apk-ui-patch-spec.md`](original-apk-ui-patch-spec.md) for the exact Stage 3 UI-only patch specification, protected-class invariants, rebuild/signing requirements, and rollback strategy.
 
 ### MUST Remain Untouched
 - `JioTvPlusApplication.smali` & `appcheck.AppCheckInitializer` (Play Integrity)

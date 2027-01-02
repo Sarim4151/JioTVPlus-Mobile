@@ -1,10 +1,11 @@
 # Original APK Mobile Adaptation Plan — JioTV+ 6.0.10
 
 > **Stage:** Investigation & planning only (no APK, DEX, Smali, or original app code has been modified in this stage).
-> **Repository:** `Sarim4151/JioTVPlus-Mobile` · **Branch:** `analysis/deep-apk-flow` · **Baseline HEAD:** `76a0036bc59a3fb2cbb524d1d98d2ee254dd75f5`
+> **Repository:** `Sarim4151/JioTVPlus-Mobile` · **Branch:** `analysis/deep-apk-flow`
+> **Historical analysis baseline commit:** `76a0036bc59a3fb2cbb524d1d98d2ee254dd75f5`
+> **Latest CI-verified commit:** `be1d8e9a82cc86eacd7fae212936f9f33abc6146` — PR workflow run **`53271802946`** passed (unit tests and debug APK build succeeded).
 > **PR #2:** Kept open, draft, and unmerged. `main` untouched.
-> **Static vs Runtime separation:** All findings below are **static evidence only** (from `docs/` and direct `apktool` decode of `/sdcard/Download/Telegram/base.apk`, SHA-256 `01f4e6c06b60a5226836c39ff1a757786061292370be20cd78e6817820c22384`). **Zero** live authentication, backend authorization, Widevine DRM licensing, or physical-device streaming has been runtime-verified.
-> **Test fix status:** The earlier `Proxy.newProxyInstance` failure on abstract `android.net.Uri` in `RedirectValidatingHttpDataSourceTest.kt` was replaced with Mockito `mock(Uri::class.java)` in commit `42b05f5`; independent CI verification remains outstanding.
+> **Static vs Runtime separation:** All APK findings below are **static evidence only** (from `docs/` and direct `apktool` decode of `/sdcard/Download/Telegram/base.apk`, SHA-256 `01f4e6c06b60a5226836c39ff1a757786061292370be20cd78e6817820c22384`). **Zero** live authentication, backend authorization, Widevine DRM licensing, or physical-device streaming has been runtime-verified.
 
 ---
 
@@ -169,7 +170,7 @@ Implications:
 - **Unmodified Play Store APK absent:** `/sdcard/Download/Telegram/base.apk` matches the audited SHA-256 (`01f4e6c0...`) and confirms `A2.{QualityBoost, GestureController, GestureHudHide, ResizeReset}` directly in smali, including `QualityBoost.boostMeter` (`0xe4e1c0` = `15,000,000` bps) and `boostPlayer` (`0x7fffffff` caps). No unmodified vendor APK is available to diff for other changes inside `classes5.dex`.
 - **493 JADX decompilation errors:** Complex Compose lambdas/coroutines (including exact `U5.D0` paths) require targeted smali inspection.
 - **Zero runtime verification:** Live `/config/v1`, OTP exchange, App Check enforcement, `x-platform` acceptance, `DeviceStatusData.playbackAllowed`/`isJioNetwork`, token TTLs, full `algo` enum, Widevine L1/L3/HDCP policy, and `A2.*` runtime effects are all unverified.
-- **CI note:** The `RedirectValidatingHttpDataSourceTest.kt` `Proxy` failure was replaced with Mockito in `42b05f5` and awaits independent CI verification.
+- **CI status:** Independent CI workflow run **`53271802946`** on commit `be1d8e9a82cc86eacd7fae212936f9f33abc6146` **passed** (unit tests including the Mockito `RedirectValidatingHttpDataSourceTest` fix and debug APK build succeeded).
 
 ---
 
