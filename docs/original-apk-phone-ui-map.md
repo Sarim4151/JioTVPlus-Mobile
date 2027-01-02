@@ -56,8 +56,8 @@
 | --- | --- | --- |
 | Root Compose lambda | `smali_classes5/J1/T0.smali` → `LA2/b` (`case 6`) | Mounted inside `MainActivity` `ComposeView` |
 | Main screen host & rails | `smali_classes5/J1/L9.smali` (`L9.j`, `L32120–L40099`) | Computes `v77` (`L34280–L34294`) and passes it to `H7.a` (`L38061, L38652`) and `P.a` (`L38802`) |
-| Player tabs composable | `smali_classes5/com/jio/jioplay/jiotvplustwo/composables/H7.smali` (`H7.a`) | `PlayerTabsContent.kt:237` (7,895 lines; receives `v77` as `p5`; internal callee flow unresolved) |
-| Cast detail overlay | `smali_classes5/com/jio/jioplay/jiotvplustwo/composables/P.smali` (`P.a`) | `CastDetailOverlay.kt:67` (5,053 lines; receives `v77` as `p2`, forwards to `composables/G.<init>`; internal flow unresolved) |
+| Player tabs composable | `smali_classes5/com/jio/jioplay/jiotvplustwo/composables/H7.smali` (`H7.a`) | `PlayerTabsContent.kt:237` (7,895 lines); no direct `if` on `p5`; forwards `p5` → `composables/h6;->n:Z` (`PlayerTabsContent.kt:953`, inside `AnimatedContent`) & `composables/l6` (recomposition wrapper) |
+| Cast detail overlay | `smali_classes5/com/jio/jioplay/jiotvplustwo/composables/P.smali` (`P.a`) | `CastDetailOverlay.kt:67` (5,053 lines); `composables/G.smali` (266 lines) is pure `updateChangedFlags` recomposition boilerplate; forwards `p2` → `LR1/U;->b:Z` (`CastDetailOverlay.kt:296`; R8-merged with `ClassicTvNetworkErrorScreen.kt:109`) |
 | Home screen composable lambdas | `smali_classes5/J1/Z7.smali:879` (`HomeScreen.kt:74`), `smali_classes5/Y1/I.smali:230` (`HomeScreen.kt:93`) | `Z7` uses `LJ1/U5`, `CoroutineScope`, and `DrawerState` (`LD2/b`); `I` reads `State<Number>`, `State<LJ1/X0>`, `State<JioTvPlusConfig>`, and `LJ1/U5` |
 | Secondary Compose caller | `smali_classes5/a2/v.smali` | Also constructs `LJ1/Z7` (`line 1608`) |
 | Embedded preview player UI | `composables.N1` (`EmbeddedVideoPlayer.android.kt:206`) | Touch/layout sizing only; leave playback logic untouched |
