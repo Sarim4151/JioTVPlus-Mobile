@@ -210,11 +210,11 @@ class Media3PlayerAdapter(
      * through [ValidatingHttpClient] so every redirect hop and range response
      * is strictly validated before data flows to ExoPlayer.
      */
-    private class RedirectValidatingHttpDataSource(
+    internal class RedirectValidatingHttpDataSource(
         urlPolicy: PlaybackUrlPolicy,
-        redirectValidator: PlaybackRedirectValidator
+        redirectValidator: PlaybackRedirectValidator,
+        private val httpClient: ValidatingHttpClient = ValidatingHttpClient(urlPolicy, redirectValidator)
     ) : BaseDataSource(/* isNetwork = */ true) {
-        private val httpClient = ValidatingHttpClient(urlPolicy, redirectValidator)
         private var inputStream: InputStream? = null
         private var closeAction: (() -> Unit)? = null
         private var responseHeaders: Map<String, List<String>> = emptyMap()
@@ -252,12 +252,7 @@ class Media3PlayerAdapter(
                 transferStarted(dataSpec)
                 return bytesRemaining
             } catch (error: Throwable) {
-                currentUri = null
-                responseHeaders = emptyMap()
-                inputStream = null
-                closeAction = null
-                bytesRemaining = C.LENGTH_UNSET.toLong()
-                opened = false
+                resetState()
                 runCatching { result.closeAction() }
                 throw error
             }
@@ -288,16 +283,20 @@ class Media3PlayerAdapter(
                     runCatching { pendingClose() }
                 }
             } finally {
-                currentUri = null
-                responseHeaders = emptyMap()
-                inputStream = null
-                closeAction = null
-                bytesRemaining = C.LENGTH_UNSET.toLong()
+                resetState()
                 if (wasOpened) {
-                    opened = false
                     runCatching { transferEnded() }
                 }
             }
+        }
+
+        private fun resetState() {
+            currentUri = null
+            responseHeaders = emptyMap()
+            inputStream = null
+            closeAction = null
+            bytesRemaining = C.LENGTH_UNSET.toLong()
+            opened = false
         }
     }
 
