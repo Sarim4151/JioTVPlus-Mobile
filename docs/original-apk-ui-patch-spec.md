@@ -40,18 +40,32 @@ In `smali_classes5/J1/L9.smali`, `.method public static final j(...)` (`L32120�
     - **`X1/h.smali:628`** (`MainContent.<anonymous>.<anonymous> (MainContent.kt:348)`) — the **only** real UI call site. Reads `LX1/h;->b:Z` (`L496`, passed from `o4.d` param `p8` at `o4.smali:4293`). When `false` (`if-nez v2, :cond_9`, `L501`), renders `o4.a(items, selectedIndex, LJ1/i0)`. When `true`, skips `BottomNavigationBar` completely.
     - **`Y1/f.smali:195`** — compiler-generated Compose recomposition wrapper (returns `LR2/D;->a`).
   - **Callers of `o4.d` (`MainContent.kt:121`) — ALL 2 traced:**
-    - **`Y1/I.smali:515`** (`HomeScreen.kt:93`) — passes `v24` as `p8`, read from **`MutableState<Boolean>` (`v6`)** at `Y1/I.smali:380–401` with setter callback `LZ1/j(25, v6)` passed as `p9` (`v25`). Thus **`p8` is a dynamic UI visibility toggle**, NOT a phone-vs-tablet or TV-vs-non-TV check.
+    - **`Y1/I.smali:515`** (`HomeScreen.kt:93`) — passes `v24` as `p8`, read from **`MutableState<Boolean>` (`v6`)** at `Y1/I.smali:380–401`, with setter lambda `LZ1/j(25, v6)` passed as `p9` (`v25`). `LZ1/j.smali` is a shared `packed-switch` `Function1<Boolean, Unit>` calling `MutableState.setValue(p1)`. Inside `o4.d`, `p9` is forwarded at `L4289` (to `LX1/h.<init>` alongside `p8`, feeding `LJ1/i0` `BottomNavigationBar` click handling), `L4323`, `L4380`, and `L4915`. **`p8` is therefore a dynamic UI visibility toggle, NOT a phone/tablet/TV check.**
     - **`R1/e.smali:272`** — compiler-generated Compose recomposition wrapper forwarding `LR1/e;->e:Z`.
+- **Actual layout dimensions recovered (static):**
+  - `B1.a` (`DrawerContent.kt:66`): uses `SizeKt.fillMaxHeight$default` (`L329`). No hardcoded width/padding literals appear before `L560`.
+  - `o4.a` (`BottomNavigationBar`, `MainContent.kt:720`): delegates actual bar/item `Dp` layout to `composables/a8.<init>(selectedIndex, onClick, items)` inside `rememberComposableLambda` (no inline `Dp` literals in `o4.smali:7–450`).
 - **Existing screen-size / Compose window checks (CONFIRMED):**
   - Across `com/jio/jioplay/`, `J1/`, `X1/`, and `Y1/`:
     - `smallestScreenWidthDp`: **0 matches**
     - `screenWidthDp`: **0 matches**
     - `WindowSizeClass`: **0 matches**
     - `getLocalConfiguration()`: **1 match** — `composables/kb.smali:4214`, which reads **`Configuration.screenHeightDp * 0.95f`** (height sizing only, NOT a phone-width check).
-- **Comparison with `J1/a.smali`, `MainActivity.smali`, and `v77`:**
-  - Every traced `"ANDROID_TV"` check (`MainActivity.smali:2160–2192`, `J1/L9.smali:34280–34296`, `J1/U5.smali:28142–28156`, `J1/m5.smali:278–298`, `o4.smali:3134–3189`) treats all non-TV devices (phones **and** tablets) identically.
-  - **Explicit patch decision:** **No safe, existing phone-only Smali branch exists in the traced code.** To add genuine phone-only UI adaptation without altering `J1/a.smali` or backend identity, a new UI-only `LocalConfiguration.current.smallestScreenWidthDp < 600` check would be required (not implemented here).
-  - **Remaining unknowns:** Exact caller that mutates `MutableState<Boolean>` (`v6` via `LZ1/j(25)`), full `Dp` layout constants inside `B1.a`/`o4.a`, and all runtime auth/DRM/streaming behavior.
+- **Proposed `smallestScreenWidthDp < 600` UI-only design (NOT IMPLEMENTED):**
+  - **Technically safe in principle:** Reading `LocalConfiguration.current.smallestScreenWidthDp < 600` strictly at the Compose UI layer leaves `J1/a.smali`, `p061l0/p.j`, `AppBuildConfig.platformHeader`, OTP, App Check, Play Integrity, entitlements, Media3, and Widevine untouched, and preserves both TV (`v77 == true`) and tablet (`>= 600dp`) layouts.
+  - **Smali pattern (for any future approved patch):**
+    ```smali
+    invoke-static {}, Landroidx/compose/ui/platform/AndroidCompositionLocals_androidKt;->getLocalConfiguration()Landroidx/compose/runtime/ProvidableCompositionLocal;
+    move-result-object vA
+    invoke-interface {vComposer, vA}, Landroidx/compose/runtime/Composer;->consume(Landroidx/compose/runtime/CompositionLocal;)Ljava/lang/Object;
+    move-result-object vA
+    check-cast vA, Landroid/content/res/Configuration;
+    iget vA, vA, Landroid/content/res/Configuration;->smallestScreenWidthDp:I
+    const/16 vB, 0x258   # 600 dp
+    if-lt vA, vB, :cond_phone
+    ```
+  - **Regression risks:** Compose slot-table corruption if inserted across an unbalanced `startReplaceGroup`/`endReplaceGroup`; register clobbering if locals aren't increased safely; unintended bar/drawer overlap until `composables/a8.smali` and `B1.a` width/padding are traced.
+  - **Remaining unknowns:** Full `Dp` layout literals inside `composables/a8.smali` and `B1.a` (`L560+`), exact `o4.d` `L4323/L4380/L4915` receivers of `p9`, and all runtime auth/DRM/streaming behavior.
 
 ---
 
