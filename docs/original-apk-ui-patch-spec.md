@@ -39,15 +39,19 @@ In `smali_classes5/J1/L9.smali`, `.method public static final j(...)` (`L32120�
   - **`o4.a` — `BottomNavigationBar (MainContent.kt:720)` (`L7 / L217`):** Only **2 callers** in `smali_classes5`:
     - **`X1/h.smali:628`** (`MainContent.<anonymous>.<anonymous> (MainContent.kt:348)`) — the **only** real UI call site. Reads `LX1/h;->b:Z` (`L496`, passed from `o4.d` param `p8` at `o4.smali:4293`). When `false` (`if-nez v2, :cond_9`, `L501`), renders `o4.a(items, selectedIndex, LJ1/i0)`. When `true`, skips `BottomNavigationBar` completely.
     - **`Y1/f.smali:195`** — compiler-generated Compose recomposition wrapper (returns `LR2/D;->a`).
+  - **Callers of `o4.d` (`MainContent.kt:121`) — ALL 2 traced:**
+    - **`Y1/I.smali:515`** (`HomeScreen.kt:93`) — passes `v24` as `p8`, read from **`MutableState<Boolean>` (`v6`)** at `Y1/I.smali:380–401` with setter callback `LZ1/j(25, v6)` passed as `p9` (`v25`). Thus **`p8` is a dynamic UI visibility toggle**, NOT a phone-vs-tablet or TV-vs-non-TV check.
+    - **`R1/e.smali:272`** — compiler-generated Compose recomposition wrapper forwarding `LR1/e;->e:Z`.
 - **Existing screen-size / Compose window checks (CONFIRMED):**
   - Across `com/jio/jioplay/`, `J1/`, `X1/`, and `Y1/`:
     - `smallestScreenWidthDp`: **0 matches**
     - `screenWidthDp`: **0 matches**
     - `WindowSizeClass`: **0 matches**
-    - `getLocalConfiguration()`: **1 match** (`composables/kb.smali:4214`)
+    - `getLocalConfiguration()`: **1 match** — `composables/kb.smali:4214`, which reads **`Configuration.screenHeightDp * 0.95f`** (height sizing only, NOT a phone-width check).
 - **Comparison with `J1/a.smali`, `MainActivity.smali`, and `v77`:**
   - Every traced `"ANDROID_TV"` check (`MainActivity.smali:2160–2192`, `J1/L9.smali:34280–34296`, `J1/U5.smali:28142–28156`, `J1/m5.smali:278–298`, `o4.smali:3134–3189`) treats all non-TV devices (phones **and** tablets) identically.
-  - **Explicit patch decision:** **No safe, isolated phone-only Smali patch is proven yet.** Exact remaining missing evidence: what callers pass into `o4.d` param `p8` (controlling `BottomNavigationBar` visibility), what `composables/kb.smali:4214` reads from `LocalConfiguration`, exact layout constants inside `B1.a`/`o4.a`, and all runtime auth/DRM/streaming behavior.
+  - **Explicit patch decision:** **No safe, existing phone-only Smali branch exists in the traced code.** To add genuine phone-only UI adaptation without altering `J1/a.smali` or backend identity, a new UI-only `LocalConfiguration.current.smallestScreenWidthDp < 600` check would be required (not implemented here).
+  - **Remaining unknowns:** Exact caller that mutates `MutableState<Boolean>` (`v6` via `LZ1/j(25)`), full `Dp` layout constants inside `B1.a`/`o4.a`, and all runtime auth/DRM/streaming behavior.
 
 ---
 
